@@ -9,13 +9,17 @@
   `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
   default also under another discovery prefix; with a non-default
   `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
-  never heard that birth.
+  never heard that birth. If you had moved Home Assistant's birth topic
+  to `<HASS_BASE_TOPIC>/status` to match, set `HASS_BIRTH_TOPIC` to that
+  topic.
 - `<name>/maintenance/set/restart` is refused within 30 seconds of the
   daemon's start (logged as `publisher.maintenance.restart_refused`), so
   a repeated command cannot restart a supervised daemon in a loop.
-- On shutdown, commands already accepted keep running for at most
-  5 seconds; the rest are discarded (logged as
-  `publisher.command.stop_discarded`).
+- On shutdown the command router drains the commands it already
+  accepted for at most 5 seconds and discards the rest (logged as
+  `publisher.command.stop_discarded`). Device writes are cancelled once
+  the daemon stops, as before, so the drain usually ends at once; the
+  5 seconds are an upper bound.
 - A publish refused while the broker connection is down no longer counts
   toward opening the MQTT circuit breaker, so the first publishes after
   a reconnect are no longer refused.
