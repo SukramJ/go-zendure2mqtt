@@ -3,6 +3,8 @@
 
 package config
 
+import "strings"
+
 // Default values applied when the YAML omits a field. The MQTT server has
 // no default and is caught by [Validate] when missing.
 const (
@@ -75,6 +77,10 @@ func applyDefaults(c *Config) {
 	if c.HASSBaseTopic == "" {
 		c.HASSBaseTopic = DefaultHASSBaseTopic
 	}
+	// Compared byte for byte with what Home Assistant publishes; stray
+	// spaces from YAML or an env var would never match. Empty stays empty:
+	// the library's default applies.
+	c.HASSBirthTopic = strings.TrimSpace(c.HASSBirthTopic)
 	if c.ChargeActiveValue == nil {
 		v := DefaultChargeActiveValue
 		c.ChargeActiveValue = &v

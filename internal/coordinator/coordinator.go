@@ -181,8 +181,8 @@ func New(deps Deps) *Coordinator {
 		// Run's shutdown drains the commands already accepted, bounded so a
 		// device that does not answer cannot hold the shutdown. Since
 		// go-hamqtt v0.42.0 (decision 74) that bound is the router's own
-		// budget, not Stop's context, so it is stated here: the same two
-		// seconds Run gives Stop.
+		// budget, not Stop's context, so it is stated here, as the library's
+		// default (5 s, owner decision L2-3), and Run gives Stop the same.
 		StopDrain: commandStopDrain,
 		Logger:    logger,
 	})
@@ -279,7 +279,12 @@ func EVCCCommandFilter(name string) string { return Layout(name).EVCCCommandFilt
 // different ones; everything else is derived from the operator's config.
 func HARuntimeConfig(cfg *config.Config, logger *slog.Logger) publisher.Config {
 	return publisher.Config{
-		Prefix:             cfg.HASSBaseTopic,
+		Prefix: cfg.HASSBaseTopic,
+		// Empty is go-hamqtt's default, homeassistant/status: Home
+		// Assistant's default birth topic whatever the discovery prefix
+		// (go-hamqtt decision 72). HASS_BIRTH_TOPIC only when the operator
+		// changed it in the MQTT integration. WatchBirth listens on it.
+		BirthTopic:         cfg.HASSBirthTopic,
 		Layout:             Layout(cfg.MQTTTopic),
 		QoS:                publisher.QoSAtMostOnce,
 		LegacyEntityTopics: []publisher.LegacyTopicFunc{publisher.LegacyTopicByUniqueID},
@@ -418,7 +423,7 @@ func (c *Coordinator) Run(ctx context.Context) error {
 // commandStopDrain bounds how long the shutdown keeps running the commands
 // the router accepted before it discards the rest
 // ([publisher.CommandConfig.StopDrain]).
-const commandStopDrain = 2 * time.Second
+const commandStopDrain = publisher.DefaultCommandStopDrain
 
 // setSubscribeMaxBackoff caps the /set re-subscribe retry interval.
 const setSubscribeMaxBackoff = 30 * time.Second

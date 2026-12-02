@@ -39,6 +39,7 @@ For a standard Home Assistant install with the Mosquitto broker:
 | `mqtt_maintenance` | bool | `true` | Enable the maintenance topics (`<name>/maintenance/…`: log level, stats). See the security note below. |
 | `mqtt_stats_interval` | int | `60` | Seconds between `<name>/maintenance/stats` publishes; `0` switches them off. |
 | `hass_enable` | bool | `true` | Publish Home Assistant MQTT discovery so entities appear automatically. |
+| `hass_birth_topic` | str | `""` | Where Home Assistant announces itself (its MQTT birth message). Empty = Home Assistant's default, `homeassistant/status`. Set it only if you changed the birth topic in the MQTT integration's options. |
 | `language` | list(en\|de) | `en` | Display-name language (topics/entity_ids stay language-independent). |
 | `web_enable` | bool | `true` | Enable the web UI (served via Ingress): diagnostics plus the unit's writable settings. |
 | `charge_active_value` | int | `1200` | AC charge power limit (W) written when the "Charge active" switch is turned on. |

@@ -73,6 +73,9 @@ export ZENDURE_SUPERVISED=0
 
 # --- Home Assistant discovery ---
 export ZENDURE_HASS_ENABLE="$(bashio::config 'hass_enable')"
+if bashio::config.has_value 'hass_birth_topic'; then
+  export ZENDURE_HASS_BIRTH_TOPIC="$(bashio::config 'hass_birth_topic')"
+fi
 
 # --- Virtual charge/discharge switches ---
 export ZENDURE_CHARGE_ACTIVE_VALUE="$(bashio::config 'charge_active_value')"

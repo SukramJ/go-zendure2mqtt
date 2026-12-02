@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"sukramj.dev/go-hamqtt/topic"
+	"sukramj.dev/go-mqtt/protocol"
 )
 
 // ValidationError aggregates every config problem found by [Validate].
@@ -89,6 +90,13 @@ func Validate(c *Config) error {
 	}
 	if v := c.MQTTStatsInterval; v != nil && *v < 0 {
 		add("MQTT_STATS_INTERVAL must be 0 (off) or a number of seconds, got %d", *v)
+	}
+
+	// --- Home Assistant ---
+	if c.HASSBirthTopic != "" {
+		if err := protocol.ValidateTopicName(c.HASSBirthTopic); err != nil {
+			add("HASS_BIRTH_TOPIC %q is not a valid MQTT topic name: %v", c.HASSBirthTopic, err)
+		}
 	}
 
 	// --- Diagnostic web UI ---

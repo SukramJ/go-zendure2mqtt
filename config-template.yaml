@@ -59,6 +59,11 @@ MQTT_STATS_INTERVAL: 60   # seconds between <name>/maintenance/stats; 0 = off
 # --- Home Assistant ---
 HASS_ENABLE: true
 HASS_BASE_TOPIC: homeassistant
+# Where Home Assistant announces itself (its MQTT birth message). Unset means
+# Home Assistant's default, homeassistant/status, whatever HASS_BASE_TOPIC
+# is. Set it only if you changed the birth topic in the MQTT integration's
+# options.
+# HASS_BIRTH_TOPIC: homeassistant/status
 
 # --- Virtual charge/discharge switches (AC power limit in W written when ON) ---
 # Range 1..2400 W. Omit a key for the 1200 W default; 0 is rejected (it would
