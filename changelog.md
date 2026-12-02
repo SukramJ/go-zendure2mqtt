@@ -23,6 +23,17 @@
   `<HASS_BASE_TOPIC>/+/+/config` and `<HASS_BASE_TOPIC>/+/+/+/config`
   instead of `<HASS_BASE_TOPIC>/#`, reads only retained configs, and
   retracts each stale config on exactly the topic it was read from.
+- A Home Assistant birth that arrives within 10 seconds after the
+  previous birth-triggered republish of the discovery documents finished
+  waits out the rest of those 10 seconds; births during that wait or
+  during a republish fold into one republish at its end, so the last
+  birth is never lost. Before, a birth after a finished republish started
+  the next one at once.
+- A `set` command whose value is wrapped and empty or blank
+  (`{"val":""}`, `{"val":"  "}`) is now dropped like an empty payload
+  (logged at debug as `publisher.command.empty_set`), and a wrapped
+  string value loses its leading and trailing spaces, as a plain payload
+  already did.
 
 # Version 0.16.0 (2026-10-27)
 
