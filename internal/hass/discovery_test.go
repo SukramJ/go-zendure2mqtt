@@ -199,6 +199,11 @@ func TestOwnsDeviceConfigTopicCoversBothForms(t *testing.T) {
 		{"another unit's legacy config", "homeassistant/sensor/zendure_HOA2_electric_level/config", false},
 		{"foreign legacy config", "homeassistant/sensor/zigbee2mqtt_thing/config", false},
 		{"five-segment config", "homeassistant/sensor/zendure_HOA1/electric_level/config", false},
+		// go-hamqtt v0.42.0 parses the four-level device document form as
+		// a device document (Bundle, ObjectID set), as Home Assistant reads
+		// it. This daemon never wrote that form; declined as before, when
+		// it parsed as a five-segment config of platform "device".
+		{"four-level document form", "homeassistant/device/zendure_HOA1/x/config", false},
 	}
 	for _, c := range cases {
 		parsed, ok := publisher.ParseConfigTopic("homeassistant", c.topic)

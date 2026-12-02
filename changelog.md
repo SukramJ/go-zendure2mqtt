@@ -1,3 +1,52 @@
+# Unreleased
+
+## Changed
+
+- Dependency: `sukramj.dev/go-mqtt` 1.9.0 (was 1.8.0).
+- Dependency: `sukramj.dev/go-hamqtt` 0.42.0 (was 0.41.0).
+- Dependency: `sukramj.dev/go-ha-catalog` 0.5.0 (was 0.4.0).
+- **Home Assistant's birth is heard on `homeassistant/status` whatever
+  `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
+  default also under another discovery prefix; with a non-default
+  `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
+  never heard that birth. If you had moved Home Assistant's birth topic
+  to `<HASS_BASE_TOPIC>/status` to match, set `HASS_BIRTH_TOPIC` to that
+  topic.
+- `<name>/maintenance/set/restart` is refused within 30 seconds of the
+  daemon's start (logged as `publisher.maintenance.restart_refused`), so
+  a repeated command cannot restart a supervised daemon in a loop.
+- On shutdown the command router drains the commands it already
+  accepted for at most 5 seconds and discards the rest (logged as
+  `publisher.command.stop_discarded`). Device writes are cancelled once
+  the daemon stops, as before, so the drain usually ends at once; the
+  5 seconds are an upper bound.
+- A publish refused while the broker connection is down no longer counts
+  toward opening the MQTT circuit breaker, so the first publishes after
+  a reconnect are no longer refused.
+- The cleanup of stale discovery configs subscribes
+  `<HASS_BASE_TOPIC>/+/+/config` and `<HASS_BASE_TOPIC>/+/+/+/config`
+  instead of `<HASS_BASE_TOPIC>/#`, reads only retained configs, and
+  retracts each stale config on exactly the topic it was read from.
+- A Home Assistant birth that arrives within 10 seconds after the
+  previous birth-triggered republish of the discovery documents finished
+  waits out the rest of those 10 seconds; births during that wait or
+  during a republish fold into one republish at its end, so the last
+  birth is never lost. Before, a birth after a finished republish started
+  the next one at once.
+- A `set` command whose value is wrapped and empty or blank
+  (`{"val":""}`, `{"val":"  "}`) is now dropped like an empty payload
+  (logged at debug as `publisher.command.empty_set`), and a wrapped
+  string value loses its leading and trailing spaces, as a plain payload
+  already did.
+- New option `HASS_BIRTH_TOPIC` (add-on: `hass_birth_topic`): the topic
+  Home Assistant announces itself on. Unset means Home Assistant's
+  default, `homeassistant/status`; set it only if you changed the birth
+  topic in the MQTT integration's options. A value with `+`, `#` or NUL
+  is refused at startup.
+- On every (re)connect to the broker the MQTT circuit breaker is closed
+  again, so publishes a connection drop failed cannot keep refusing the
+  first publishes on the new connection.
+
 # Version 0.16.0 (2026-10-27)
 
 ## Changed

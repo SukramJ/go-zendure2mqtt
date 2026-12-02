@@ -110,6 +110,7 @@ snapshot), `/api/snapshot`, `/api/items` (writable items), `/api/config`,
 | `MQTT_TOPIC` | `zendure` | The instance name, the first level of every topic. |
 | `MQTT_MAINTENANCE` | `true` | Enable the [maintenance topics](#maintenance-topics). |
 | `MQTT_STATS_INTERVAL` | `60` | Seconds between `<name>/maintenance/stats` publishes; `0` switches them off. |
+| `HASS_BIRTH_TOPIC` | *(empty)* | Where Home Assistant announces itself (its MQTT birth message). Empty means Home Assistant's default, `homeassistant/status`, whatever `HASS_BASE_TOPIC` is. Set it only if you changed the birth topic in the MQTT integration's options. |
 | `EVCC_ENABLE` | `false` | Publish the [evcc profile](docs/evcc.md) (`<name>/status/<sn>/evcc/…`) and accept evcc's battery mode. |
 | `EVCC_BATTERYMODE_TIMEOUT` | `0` | Seconds a `hold`/`charge` stands without evcc sending it again before the bridge returns to `normal`; `0` = off. |
 
@@ -215,7 +216,7 @@ On by default (`MQTT_MAINTENANCE: false` disables them):
 | Topic | Effect |
 |---|---|
 | `<name>/maintenance/set/loglevel` | `error`, `warn`, `info` or `debug`; changes the daemon's log level until the next start |
-| `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`), exit 0 — only when a supervisor restarts the process; refused at `warn` otherwise |
+| `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`), exit 0 — only when a supervisor restarts the process and not within 30 s of the daemon's start; refused at `warn` otherwise |
 | `<name>/maintenance/stats` | retained process statistics every `MQTT_STATS_INTERVAL` seconds |
 
 Whether a supervisor restarts the daemon is answered by
@@ -258,6 +259,13 @@ its original case. Releases up to
 upgrading retracts those and *then* publishes the documents, in that order,
 and your entities keep their ids, names, areas, history and automations
 because `unique_id` is unchanged.
+
+When Home Assistant announces itself (its birth message), the daemon
+publishes the documents again. It listens for that on
+`homeassistant/status` whatever `HASS_BASE_TOPIC` says: Home Assistant
+announces itself there by default also under another discovery prefix.
+Set `HASS_BIRTH_TOPIC` only if you changed the birth topic in the MQTT
+integration's options.
 
 > **Downgrading to 0.7.x or earlier needs one manual step.** The documents
 > stay retained on the broker, and an older release republishing per-entity

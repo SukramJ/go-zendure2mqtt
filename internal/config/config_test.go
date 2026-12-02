@@ -221,3 +221,40 @@ func TestEVCCKeys(t *testing.T) {
 		t.Fatal("a negative EVCC_BATTERYMODE_TIMEOUT was accepted")
 	}
 }
+
+// HASS_BIRTH_TOPIC is optional: unset it is empty (go-hamqtt's default,
+// homeassistant/status, applies), set it is the trimmed value, and a
+// value that is not an MQTT topic name is refused naming the key.
+func TestHASSBirthTopic(t *testing.T) {
+	const base = "CONNECTION: local\nMQTT_SERVER: broker\n"
+	load := func(yaml string, env map[string]string) (*config.Config, error) {
+		return config.Load(strings.NewReader(yaml), fakeEnv{vals: env})
+	}
+	cfg, err := load(base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HASSBirthTopic != "" {
+		t.Errorf("unset: HASS_BIRTH_TOPIC = %q, want empty", cfg.HASSBirthTopic)
+	}
+	cfg, err = load(base+"HASS_BIRTH_TOPIC: \" ha/birth \"\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HASSBirthTopic != "ha/birth" {
+		t.Errorf("set: HASS_BIRTH_TOPIC = %q, want ha/birth", cfg.HASSBirthTopic)
+	}
+	cfg, err = load(base, map[string]string{"ZENDURE_HASS_BIRTH_TOPIC": "ha/birth"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HASSBirthTopic != "ha/birth" {
+		t.Errorf("env: HASS_BIRTH_TOPIC = %q, want ha/birth", cfg.HASSBirthTopic)
+	}
+	for _, bad := range []string{"ha/#", "ha/+/status", "ha/\x00"} {
+		_, err := load(base, map[string]string{"ZENDURE_HASS_BIRTH_TOPIC": bad})
+		if err == nil || !strings.Contains(err.Error(), "HASS_BIRTH_TOPIC") {
+			t.Errorf("HASS_BIRTH_TOPIC %q: err = %v, want a refusal naming the key", bad, err)
+		}
+	}
+}

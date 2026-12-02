@@ -68,6 +68,7 @@ options:
   mqtt_maintenance: true
   mqtt_stats_interval: 60
   hass_enable: true
+  hass_birth_topic: ""
   language: en
   web_enable: true
   charge_active_value: 1200
@@ -97,6 +98,7 @@ schema:
   mqtt_maintenance: bool
   mqtt_stats_interval: int(0,86400)
   hass_enable: bool
+  hass_birth_topic: "str?"
   language: "list(en|de)"
   web_enable: bool
   charge_active_value: int(1,2400)

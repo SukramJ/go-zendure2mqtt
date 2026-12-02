@@ -403,7 +403,14 @@ func TestBirthMessageReplaysTheDeclaredConfigs(t *testing.T) {
 	rig.broker.deliver(t, "homeassistant/status", []byte("online"))
 	// The replay runs on the runtime's own worker, off the read loop —
 	// deliberately, since each publish would otherwise wait on an
-	// acknowledgement only the read loop could deliver. Close drains it.
+	// acknowledgement only the read loop could deliver. Since go-hamqtt
+	// v0.42.0 Close cancels a replay in flight instead of draining it
+	// (HQ-P0-conc-21), so the test waits
+	// for the replay to land before it closes the runtime.
+	deadline := time.Now().Add(2 * time.Second)
+	for configPublishes(rig.broker.publishes(), before) < len(declared) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	rig.coord.deps.HARuntime.Close()
 
 	replayed := map[string]bool{}
@@ -648,4 +655,31 @@ func TestRunSubscribesBothPlanes(t *testing.T) {
 
 	cancel()
 	<-done
+}
+
+// TestWatchBirthListensOnTheConfiguredBirthTopic: the production runtime
+// config (HARuntimeConfig) carries HASS_BIRTH_TOPIC to the runtime, so
+// WatchBirth subscribes the configured topic; unset, it is
+// homeassistant/status whatever HASS_BASE_TOPIC is (go-hamqtt decision 72).
+func TestWatchBirthListensOnTheConfiguredBirthTopic(t *testing.T) {
+	for _, tc := range []struct{ base, birth, want string }{
+		{base: "homeassistant", want: "homeassistant/status"},
+		{base: "ha-discovery", want: "homeassistant/status"},
+		{base: "ha-discovery", birth: "ha-discovery/status", want: "ha-discovery/status"},
+	} {
+		cfg := testConfig(t, "en")
+		cfg.HASSBaseTopic, cfg.HASSBirthTopic = tc.base, tc.birth
+		broker := newFakeBroker(nil)
+		rt := publisher.New(hagomqtt.Transport(broker), HARuntimeConfig(cfg, discardLogger()))
+		t.Cleanup(rt.Close)
+		if got := rt.BirthTopic(); got != tc.want {
+			t.Errorf("base %q birth %q: Runtime.BirthTopic() = %q, want %q", tc.base, tc.birth, got, tc.want)
+		}
+		if err := rt.WatchBirth(t.Context()); err != nil {
+			t.Fatalf("WatchBirth: %v", err)
+		}
+		if _, ok := broker.qosOf(tc.want); !ok {
+			t.Errorf("base %q birth %q: WatchBirth did not subscribe %s", tc.base, tc.birth, tc.want)
+		}
+	}
 }
