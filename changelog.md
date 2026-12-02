@@ -1,3 +1,29 @@
+# Unreleased
+
+## Changed
+
+- Dependency: `sukramj.dev/go-mqtt` 1.9.0 (was 1.8.0).
+- Dependency: `sukramj.dev/go-hamqtt` 0.42.0 (was 0.41.0).
+- Dependency: `sukramj.dev/go-ha-catalog` 0.5.0 (was 0.4.0).
+- **Home Assistant's birth is heard on `homeassistant/status` whatever
+  `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
+  default also under another discovery prefix; with a non-default
+  `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
+  never heard that birth.
+- `<name>/maintenance/set/restart` is refused within 30 seconds of the
+  daemon's start (logged as `publisher.maintenance.restart_refused`), so
+  a repeated command cannot restart a supervised daemon in a loop.
+- On shutdown, commands already accepted keep running for at most
+  2 seconds; the rest are discarded (logged as
+  `publisher.command.stop_discarded`).
+- A publish refused while the broker connection is down no longer counts
+  toward opening the MQTT circuit breaker, so the first publishes after
+  a reconnect are no longer refused.
+- The cleanup of stale discovery configs subscribes
+  `<HASS_BASE_TOPIC>/+/+/config` and `<HASS_BASE_TOPIC>/+/+/+/config`
+  instead of `<HASS_BASE_TOPIC>/#`, reads only retained configs, and
+  retracts each stale config on exactly the topic it was read from.
+
 # Version 0.16.0 (2026-10-27)
 
 ## Changed

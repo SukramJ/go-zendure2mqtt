@@ -403,7 +403,14 @@ func TestBirthMessageReplaysTheDeclaredConfigs(t *testing.T) {
 	rig.broker.deliver(t, "homeassistant/status", []byte("online"))
 	// The replay runs on the runtime's own worker, off the read loop —
 	// deliberately, since each publish would otherwise wait on an
-	// acknowledgement only the read loop could deliver. Close drains it.
+	// acknowledgement only the read loop could deliver. Since go-hamqtt
+	// v0.42.0 Close cancels a replay in flight instead of draining it
+	// (HQ-P0-conc-21), so the test waits
+	// for the replay to land before it closes the runtime.
+	deadline := time.Now().Add(2 * time.Second)
+	for configPublishes(rig.broker.publishes(), before) < len(declared) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	rig.coord.deps.HARuntime.Close()
 
 	replayed := map[string]bool{}

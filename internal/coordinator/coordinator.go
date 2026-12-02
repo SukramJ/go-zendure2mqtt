@@ -177,7 +177,15 @@ func New(deps Deps) *Coordinator {
 	// retained commands dropped, as ADR 0083 asks of all six projects.
 	// Every release before 0.10.0 subscribed at QoS 0 with a raw Subscribe
 	// that ran a retained /set on every reconnect.
-	c.commands = publisher.NewCommandRouter(tr, publisher.CommandConfig{Logger: logger})
+	c.commands = publisher.NewCommandRouter(tr, publisher.CommandConfig{
+		// Run's shutdown drains the commands already accepted, bounded so a
+		// device that does not answer cannot hold the shutdown. Since
+		// go-hamqtt v0.42.0 (decision 74) that bound is the router's own
+		// budget, not Stop's context, so it is stated here: the same two
+		// seconds Run gives Stop.
+		StopDrain: commandStopDrain,
+		Logger:    logger,
+	})
 	if err := c.commands.HandleSet(c.topics.CommandFilter(), c.handleSet); err != nil {
 		panic("coordinator: register the set route: " + err.Error())
 	}
@@ -364,7 +372,9 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	defer func() {
 		// Drain a write still in flight rather than abandoning it; bounded,
 		// because a device that does not answer must not hold the shutdown.
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		// The drain's bound is the router's StopDrain (commandStopDrain);
+		// this context bounds the unsubscribes.
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopDrain)
 		defer cancel()
 		_ = c.commands.Stop(stopCtx)
 	}()
@@ -385,7 +395,7 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	if c.deps.HASS != nil {
 		if err := c.watchBirth(ctx); err != nil {
 			c.logger.Warn("coordinator.birth_subscribe_failed", slog.String("err", err.Error()))
-			go c.retrySubscribe(ctx, "coordinator.birth_subscribe", publisher.BirthTopic(c.deps.HARuntime.Prefix()), c.watchBirth)
+			go c.retrySubscribe(ctx, "coordinator.birth_subscribe", c.deps.HARuntime.BirthTopic(), c.watchBirth)
 		}
 	}
 
@@ -404,6 +414,11 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		c.onReading(ctx, r)
 	})
 }
+
+// commandStopDrain bounds how long the shutdown keeps running the commands
+// the router accepted before it discards the rest
+// ([publisher.CommandConfig.StopDrain]).
+const commandStopDrain = 2 * time.Second
 
 // setSubscribeMaxBackoff caps the /set re-subscribe retry interval.
 const setSubscribeMaxBackoff = 30 * time.Second
@@ -824,20 +839,14 @@ func (c *Coordinator) sweepOrphans(ctx context.Context, sn string, published map
 			if !c.deps.HASS.IsOwnConfig(body) {
 				return // another writer's config in the same namespace
 			}
-			// Rebuilt through the library's own renderers rather than by
-			// string concatenation, for both forms this daemon owns. The
-			// per-entity one is the same function PublishBundle retracts
-			// with — 29 of 29 of this bridge's pre-migration configs,
-			// measured — so a topic the sweep judges and a topic the
-			// migration clears cannot be formatted differently.
-			topic := publisher.BundleConfigTopic(prefix, t.NodeID)
-			if !t.Bundle {
-				topic = publisher.LegacyTopicByUniqueID(publisher.LegacyEntity{
-					Prefix:   prefix,
-					Platform: t.Platform,
-					UniqueID: t.ObjectID,
-				})
-			}
+			// Rendered back exactly as it was read, by the library
+			// (ConfigTopic.Topic, go-hamqtt v0.42.0) rather than rebuilt
+			// from the fields or by string concatenation: every form comes
+			// back as the topic the broker retains. For the two forms this
+			// daemon owns it is the topic BundleConfigTopic and
+			// LegacyTopicByUniqueID render, the latter the function
+			// PublishBundle retracts with.
+			topic := t.Topic(prefix)
 			if topic == "" {
 				return
 			}

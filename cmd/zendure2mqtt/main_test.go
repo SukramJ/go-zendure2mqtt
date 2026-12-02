@@ -12,11 +12,23 @@ import (
 	"sukramj.dev/go-mqtt"
 )
 
-// failingPublisher always reports a broker-side failure so the breaker
-// counts every publish against its threshold.
+// failingPublisher always reports a lost connection so the breaker
+// counts every publish against its threshold. ErrConnectionLost, not
+// ErrNotConnected: since go-mqtt v1.9.0 (MQ-P1-api-100, decision 32) a
+// publish refused while the link is down is neutral to the breaker,
+// while one the connection drop cut off still counts.
 type failingPublisher struct{ calls int }
 
 func (p *failingPublisher) Publish(context.Context, string, []byte, mqtt.QoS, bool, ...mqtt.PublishOption) error {
+	p.calls++
+	return mqtt.ErrConnectionLost
+}
+
+// notConnectedPublisher refuses every publish as a client whose link is
+// down does.
+type notConnectedPublisher struct{ calls int }
+
+func (p *notConnectedPublisher) Publish(context.Context, string, []byte, mqtt.QoS, bool, ...mqtt.PublishOption) error {
 	p.calls++
 	return mqtt.ErrNotConnected
 }
@@ -56,8 +68,8 @@ func TestMQTTSessionPublishIsCircuitGated(t *testing.T) {
 	)
 
 	err := session.Publish(t.Context(), "t", nil, mqtt.QoS0, false)
-	if !errors.Is(err, mqtt.ErrNotConnected) {
-		t.Fatalf("first publish: got %v, want ErrNotConnected", err)
+	if !errors.Is(err, mqtt.ErrConnectionLost) {
+		t.Fatalf("first publish: got %v, want ErrConnectionLost", err)
 	}
 	err = session.Publish(t.Context(), "t", nil, mqtt.QoS0, false)
 	if !errors.Is(err, mqtt.ErrCircuitOpen) {
@@ -65,6 +77,28 @@ func TestMQTTSessionPublishIsCircuitGated(t *testing.T) {
 	}
 	if pub.calls != 1 {
 		t.Fatalf("underlying publisher saw %d calls, want 1 (open circuit must fail fast)", pub.calls)
+	}
+}
+
+// TestMQTTSessionRidesOutADisconnectedLink pins the other half of the
+// go-mqtt v1.9.0 classification (MQ-P1-api-100): publishes refused with
+// ErrNotConnected while the link is down do not open the circuit, so the
+// first publishes after a reconnect still reach the client.
+func TestMQTTSessionRidesOutADisconnectedLink(t *testing.T) {
+	t.Parallel()
+
+	pub := &notConnectedPublisher{}
+	session := mqtt.SplitClient(
+		mqtt.NewBreaker(pub, mqtt.BreakerConfig{FailureThreshold: 1}),
+		&recordingSubscriber{},
+	)
+	for i := range 3 {
+		if err := session.Publish(t.Context(), "t", nil, mqtt.QoS0, false); !errors.Is(err, mqtt.ErrNotConnected) {
+			t.Fatalf("publish %d: got %v, want ErrNotConnected", i+1, err)
+		}
+	}
+	if pub.calls != 3 {
+		t.Fatalf("underlying publisher saw %d calls, want 3 (a link that is down must not open the circuit)", pub.calls)
 	}
 }
 
@@ -131,7 +165,7 @@ func TestDeferredTransportRefusesUseBeforeWiring(t *testing.T) {
 
 	rec := &recordingSubscriber{}
 	link.wire(hagomqtt.Split(&failingPublisher{}, rec))
-	if err := link.Publish(t.Context(), "t", []byte("x"), 0, true); !errors.Is(err, mqtt.ErrNotConnected) {
+	if err := link.Publish(t.Context(), "t", []byte("x"), 0, true); !errors.Is(err, mqtt.ErrConnectionLost) {
 		t.Errorf("Publish after wiring = %v, want the wrapped client's error", err)
 	}
 	if err := link.Subscribe(t.Context(), "homeassistant/status", 0, func(string, []byte, bool) {}); err != nil {

@@ -118,6 +118,12 @@ func (d *Discovery) ownsIdentity(uniqueID, stateTopic string) bool {
 func OwnsDeviceConfigTopic(identity, sn string, t publisher.ConfigTopic) bool {
 	device := identity + "_" + sn
 	if t.Bundle {
+		// The four-level `<base>/device/<node_id>/<object_id>/config` form,
+		// which go-hamqtt v0.42.0 parses as a device document too, is one
+		// this daemon never wrote: declined, like the five-segment form.
+		if t.ObjectID != "" {
+			return false
+		}
 		return t.NodeID == device || strings.HasPrefix(t.NodeID, device+"_pack_")
 	}
 	if t.Platform == "" || t.NodeID != "" || t.ObjectID == "" {

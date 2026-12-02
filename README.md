@@ -215,7 +215,7 @@ On by default (`MQTT_MAINTENANCE: false` disables them):
 | Topic | Effect |
 |---|---|
 | `<name>/maintenance/set/loglevel` | `error`, `warn`, `info` or `debug`; changes the daemon's log level until the next start |
-| `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`), exit 0 — only when a supervisor restarts the process; refused at `warn` otherwise |
+| `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`), exit 0 — only when a supervisor restarts the process and not within 30 s of the daemon's start; refused at `warn` otherwise |
 | `<name>/maintenance/stats` | retained process statistics every `MQTT_STATS_INTERVAL` seconds |
 
 Whether a supervisor restarts the daemon is answered by
@@ -258,6 +258,11 @@ its original case. Releases up to
 upgrading retracts those and *then* publishes the documents, in that order,
 and your entities keep their ids, names, areas, history and automations
 because `unique_id` is unchanged.
+
+When Home Assistant announces itself (its birth message), the daemon
+publishes the documents again. It listens for that on
+`homeassistant/status` whatever `HASS_BASE_TOPIC` says: Home Assistant
+announces itself there by default also under another discovery prefix.
 
 > **Downgrading to 0.7.x or earlier needs one manual step.** The documents
 > stay retained on the broker, and an older release republishing per-entity
