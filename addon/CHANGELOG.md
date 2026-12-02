@@ -5,6 +5,17 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## 0.17.0
+
+Updated MQTT and Home Assistant libraries. The add-on now hears Home
+Assistant's restart announcement on `homeassistant/status` even when you
+changed the discovery prefix, and republishes the devices after it. New
+optional option **`hass_birth_topic`**: set it only if you changed Home
+Assistant's birth topic in the MQTT integration's options. After a broker
+reconnect the first updates are no longer held back, and a restart
+command is refused within 30 seconds of the add-on's start. No existing
+option changed.
+
 ## 0.16.0
 
 The web UI now looks like Home Assistant: in the add-on panel it follows
