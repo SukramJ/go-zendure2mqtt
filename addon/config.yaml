@@ -13,7 +13,6 @@ url: https://github.com/SukramJ/go-zendure2mqtt
 arch:
   - amd64
   - aarch64
-  - armv7
 
 # Per-arch add-on image (HA base + bashio + run.sh) published by
 # .github/workflows/addon-image.yml. The Supervisor substitutes {arch} and
