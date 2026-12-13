@@ -5,6 +5,12 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## 0.18.0
+
+Updated MQTT, Home Assistant and web-UI libraries (Home Assistant
+2026.12.2). The add-on is no longer built for 32-bit ARM (armv7). No
+option changed.
+
 ## 0.17.0
 
 Updated MQTT and Home Assistant libraries. The add-on now hears Home
