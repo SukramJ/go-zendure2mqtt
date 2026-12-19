@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -80,18 +81,39 @@ type LoginResult struct {
 	DeviceList []Device        `json:"deviceList"`
 }
 
+// ErrTokenInvalid classes an app token that does not decode to
+// "<api_url>.<appKey>".
+var ErrTokenInvalid = errors.New("cloud: invalid app token")
+
+// tokenError marks err as [ErrTokenInvalid] and keeps its text.
+type tokenError struct{ err error }
+
+func (e tokenError) Error() string   { return e.err.Error() }
+func (e tokenError) Unwrap() []error { return []error{ErrTokenInvalid, e.err} }
+
+// LoginError is the cloud's refusal of a login: its envelope code and
+// message.
+type LoginError struct {
+	Code int
+	Msg  string
+}
+
+func (e *LoginError) Error() string {
+	return fmt.Sprintf("cloud: login failed: code=%d msg=%q", e.Code, e.Msg)
+}
+
 // DecodeToken base64-decodes the app token into its API URL and app key.
 // The decoded form is "<api_url>.<appKey>"; the API URL itself contains
 // dots, so the split is on the LAST separator (Python's rsplit(".", 1)).
 func DecodeToken(token string) (apiURL, appKey string, err error) {
 	raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(token))
 	if derr != nil {
-		return "", "", fmt.Errorf("cloud: decode token: %w", derr)
+		return "", "", tokenError{fmt.Errorf("cloud: decode token: %w", derr)}
 	}
 	decoded := strings.TrimSpace(string(raw))
 	before, after, found := strings.CutLast(decoded, ".")
 	if !found || before == "" || after == "" {
-		return "", "", fmt.Errorf("cloud: token must decode to '<api_url>.<appKey>'")
+		return "", "", tokenError{errors.New("cloud: token must decode to '<api_url>.<appKey>'")}
 	}
 	return before, after, nil
 }
@@ -161,7 +183,7 @@ func Login(ctx context.Context, hc *http.Client, apiURL, appKey string) (*LoginR
 		return nil, fmt.Errorf("cloud: parse response: %w", err)
 	}
 	if envelope.Code != 200 {
-		return nil, fmt.Errorf("cloud: login failed: code=%d msg=%q", envelope.Code, envelope.Msg)
+		return nil, &LoginError{Code: envelope.Code, Msg: envelope.Msg}
 	}
 	return &envelope.Data, nil
 }

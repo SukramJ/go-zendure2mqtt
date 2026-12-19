@@ -52,6 +52,39 @@ type Backend struct {
 	onReading source.Handler
 	msgID     atomic.Int64
 	observer  source.Observer
+	diag      source.Diagnostics
+}
+
+// Subject is the cloud session's name in the diagnostic reports and in its
+// log records ("subject" attribute).
+const Subject = "cloud"
+
+// SetDiagnostics implements [source.Diagnosable]: every login and every
+// connect of the cloud session is an attempt of [Subject]. Set it before
+// Run.
+func (b *Backend) SetDiagnostics(d source.Diagnostics) {
+	b.mu.Lock()
+	b.diag = d
+	b.mu.Unlock()
+}
+
+func (b *Backend) attempt(step string) func(error) {
+	b.mu.RLock()
+	d := b.diag
+	b.mu.RUnlock()
+	if d == nil {
+		return func(error) {}
+	}
+	return d.Attempt(source.Attempt{Subject: Subject, Step: step})
+}
+
+func (b *Backend) dropped() {
+	b.mu.RLock()
+	d := b.diag
+	b.mu.RUnlock()
+	if d != nil {
+		d.Dropped(Subject)
+	}
 }
 
 // New builds a cloud backend from the operator's app token. tlsVerify enables
@@ -65,8 +98,10 @@ func New(token string, tlsVerify bool, logger *slog.Logger) *Backend {
 		token:     token,
 		tlsVerify: tlsVerify,
 		http:      &http.Client{Timeout: 20 * time.Second},
-		logger:    logger,
-		byID:      map[string]source.Device{},
+		// Every record of the cloud session names it, so the diagnostic
+		// reports find the session's log, the MQTT client's included.
+		logger: logger.With(slog.String("subject", Subject)),
+		byID:   map[string]source.Device{},
 	}
 }
 
@@ -111,8 +146,10 @@ const maxLoginBackoff = 5 * time.Minute
 func (b *Backend) loginWithRetry(ctx context.Context) error {
 	backoff := minReconnect
 	for {
+		done := b.attempt("login")
 		err := b.login(ctx)
 		if err == nil {
+			done(nil)
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -120,6 +157,7 @@ func (b *Backend) loginWithRetry(ctx context.Context) error {
 		}
 		b.logger.Error("cloud.login_failed",
 			slog.String("err", err.Error()), slog.Duration("retry_in", backoff))
+		done(err)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -234,12 +272,18 @@ func (b *Backend) connectLoop(ctx context.Context, client *mqtt.TCPClient) {
 		if ctx.Err() != nil {
 			return
 		}
+		done := b.attempt("connect")
 		if err := client.Connect(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			b.logger.Warn("cloud.connect_failed", slog.String("err", err.Error()))
+			done(err)
 		} else {
 			connectedAt := time.Now()
 			b.subscribeAll(ctx)
 			b.sessionUp(true)
+			done(nil)
 			select {
 			case <-ctx.Done():
 				// ctx is already cancelled here; detach from its cancellation
@@ -250,6 +294,7 @@ func (b *Backend) connectLoop(ctx context.Context, client *mqtt.TCPClient) {
 				cancel()
 				return
 			case <-client.ConnectionLost():
+				b.dropped()
 				b.sessionUp(false)
 				up := time.Since(connectedAt)
 				b.logger.Warn("cloud.connection_lost", slog.Duration("up", up))

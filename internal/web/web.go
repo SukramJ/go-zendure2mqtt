@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/SukramJ/go-bridgeui"
+	"github.com/SukramJ/go-bridgeui/diagreport"
 
 	"github.com/SukramJ/go-zendure2mqtt/internal/state"
 )
@@ -32,6 +33,12 @@ type Config struct {
 	Language string
 	// Logger is optional; nil → slog.Default().
 	Logger *slog.Logger
+	// Reports are the diagnostic reports the diagnostics section lists;
+	// nil hides it.
+	Reports *diagreport.Store
+	// Onboarding offers the device profile and the learn recording; nil
+	// hides the device actions.
+	Onboarding bridgeui.Onboarding
 }
 
 // layout is the zendure page: live values, one card per battery pack, and
@@ -65,6 +72,8 @@ func New(cfg Config, backend Backend) *bridgeui.Server {
 		Language:     cfg.Language,
 		Layout:       layout,
 		Translations: tr,
+		Reports:      cfg.Reports,
+		Onboarding:   cfg.Onboarding,
 	}, &adapter{b: backend, lang: cfg.Language, tr: tr})
 }
 

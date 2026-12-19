@@ -1,0 +1,69 @@
+name: Geräteunterstützung (Deutsch)
+description: Ein Gerät wird nicht oder nur teilweise unterstützt — ein Wert oder eine Einstellung fehlt oder stimmt nicht.
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Dieses Formular ist für Geräte, die die Bridge noch nicht gut abbildet. Am meisten hilft
+        der **Gerätesteckbrief** aus der Web-Oberfläche der Bridge: Diagnose → Gerät wählen →
+        „Gerätesteckbrief erstellen“ → „Issue öffnen“. Er listet jede Eigenschaft, die das Gerät
+        meldet, seinen aktuellen Wert und was die Bridge daraus macht — die Arbeitsliste für
+        das Mapping.
+
+        Ein **Mitschnitt** ergänzt, wie sich das Gerät verhält, während Du es bedienst: Diagnose →
+        „Mitschnitt starten“, dann das Gerät oder die Zendure-App bedienen und jeden Schritt
+        notieren („auf Entladen umgestellt“) und was die Bridge nicht sehen kann („Display zeigt
+        600 W“). Beenden und seinen Issue-Text unten einfügen.
+
+        Beides zeichnet die Bridge selbst auf, ohne Passwörter, Tokens, Seriennummern und
+        Namen. Es sind Rohdaten, keine Analyse: bitte keine KI-generierten Analysen oder
+        Mapping-Vorschläge beifügen; siehe
+        [AI_POLICY.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Gerät
+      placeholder: "z. B.: SolarFlow 800 Pro mit 2 × AB2000"
+      description: Modell und Batterien, wie die Zendure-App oder das Typenschild sie zeigen; lokale oder Cloud-Verbindung.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: Was fehlt oder falsch ist
+      description: >-
+        In eigenen Worten: welcher Wert oder welche Einstellung fehlt, welcher Wert falsch ist, was
+        Du erwartet hast. Wenn Du weißt, wie die Zendure-App es zeigt, schreib es dazu.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: go-zendure2mqtt-Version
+      placeholder: 0.18.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnosebericht
+      placeholder: Füge hier den Issue-Text des Gerätesteckbriefs ein.
+      description: >-
+        Der Gerätesteckbrief aus Diagnose → „Gerätesteckbrief erstellen“ → „Issue öffnen“ (der
+        Text wird für Dich kopiert) oder „Issue-Text kopieren“, unverändert eingefügt.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Mitschnitt (optional)
+      placeholder: Füge hier den Issue-Text des Mitschnitts ein.
+      description: >-
+        Ein Mitschnitt, während Du das Gerät bedient hast, unverändert eingefügt. Notiere darin,
+        was Du getan und was Du beobachtet hast.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Weitere Angaben
+      description: Screenshots der Zendure-App, alles Weitere, was hilft.
