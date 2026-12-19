@@ -36,6 +36,26 @@ type Backend struct {
 	reachMu   sync.Mutex
 	reachable map[string]bool // sn -> reported reachable (debounced, see observe)
 	failures  map[string]int  // sn -> consecutive failed polls
+
+	diagMu sync.RWMutex
+	diag   source.Diagnostics
+}
+
+// SetDiagnostics implements [source.Diagnosable]: every poll is an attempt
+// of the unit's serial.
+func (b *Backend) SetDiagnostics(d source.Diagnostics) {
+	b.diagMu.Lock()
+	b.diag = d
+	b.diagMu.Unlock()
+}
+
+func (b *Backend) diagnostics() source.Diagnostics {
+	b.diagMu.RLock()
+	defer b.diagMu.RUnlock()
+	if b.diag == nil {
+		return source.NoDiagnostics{}
+	}
+	return b.diag
 }
 
 // unreachableAfter is how many consecutive failed polls make a device
@@ -146,6 +166,10 @@ func (b *Backend) pollLoop(ctx context.Context, dev source.Device, onReading sou
 
 // pollOnce fetches a single report and forwards it.
 func (b *Backend) pollOnce(ctx context.Context, dev source.Device, onReading source.Handler) {
+	done := b.diagnostics().Attempt(source.Attempt{
+		Subject: dev.SN, Model: dev.Model, Step: "poll",
+		Identifiers: []string{dev.SN, dev.DeviceName, dev.Address},
+	})
 	report, err := FetchReport(ctx, b.http, dev.Address)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -153,12 +177,14 @@ func (b *Backend) pollOnce(ctx context.Context, dev source.Device, onReading sou
 		}
 		b.logger.Warn("local.poll_failed", slog.String("sn", dev.SN), slog.String("err", err.Error()))
 		b.observe(dev, false)
+		done(err)
 		return
 	}
 	if report.SN == "" {
 		report.SN = dev.SN
 	}
 	b.observe(dev, true)
+	done(nil)
 	onReading(source.Reading{Device: dev, Report: report})
 }
 

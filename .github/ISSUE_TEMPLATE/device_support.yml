@@ -1,0 +1,68 @@
+name: Device support
+description: A unit is not supported, or only partly — a value or a setting is missing or wrong.
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for units the bridge does not map well yet. What helps most is the
+        **device profile** from the bridge's web UI: Diagnostics → select the unit →
+        "Create device profile" → "Open issue". It lists every property the unit reports,
+        its current value and what the bridge makes of it — the work list for the mapping.
+
+        A **learn recording** adds how the unit behaves while you operate it: Diagnostics →
+        "Start recording", then operate the unit or the Zendure app and note each step
+        ("switched to discharge") and what the bridge cannot see ("the display shows 600 W"). Stop it
+        and paste its issue text below.
+
+        Both are recorded by the bridge itself, with passwords, tokens, serial numbers and names
+        removed. They are raw data, not an analysis: please do not add AI-generated analyses or
+        proposed mappings; see
+        [AI_POLICY.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Unit
+      placeholder: "e.g.: SolarFlow 800 Pro with 2 × AB2000"
+      description: Model and batteries, as the Zendure app or the type plate shows them; local or cloud connection.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: What is missing or wrong
+      description: >-
+        In your own words: which value or setting is missing, which value is wrong, what you
+        expected. If you know how the Zendure app shows it, say so.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: go-zendure2mqtt version
+      placeholder: 0.18.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnostic report
+      placeholder: Paste the device profile's issue text here.
+      description: >-
+        The device profile from Diagnostics → "Create device profile" → "Open issue" (the text is
+        copied for you) or "Copy issue text", pasted unchanged.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Learn recording (optional)
+      placeholder: Paste the recording's issue text here.
+      description: >-
+        A learn recording while you operated the unit, pasted unchanged. Note in it what you
+        did and what you observed.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional information
+      description: Screenshots of the Zendure app, anything else that helps.

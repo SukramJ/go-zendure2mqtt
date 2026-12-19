@@ -98,3 +98,38 @@ type Observer interface {
 type Observable interface {
 	Observe(o Observer)
 }
+
+// Attempt names one attempt of a backend to reach what it bridges, for
+// the diagnostic reports: the subject (a unit's serial, or "cloud"), its
+// model, the step ("poll", "login", "connect") and the identifiers the
+// public report variant hashes.
+type Attempt struct {
+	Subject     string
+	Model       string
+	Step        string
+	Identifiers []string
+}
+
+// Diagnostics is the diagnostic reports' view of a backend's attempts.
+// Attempt is called when an attempt starts; the func it returns is called
+// once with the attempt's outcome. Dropped says that an established
+// session of subject ended. Implementations decide which attempts become a
+// report; they must not block.
+type Diagnostics interface {
+	Attempt(a Attempt) (done func(err error))
+	Dropped(subject string)
+}
+
+// Diagnosable is a backend that reports its attempts to a [Diagnostics].
+type Diagnosable interface {
+	SetDiagnostics(d Diagnostics)
+}
+
+// NoDiagnostics records nothing; a backend uses it until one is set.
+type NoDiagnostics struct{}
+
+// Attempt implements [Diagnostics].
+func (NoDiagnostics) Attempt(Attempt) func(error) { return func(error) {} }
+
+// Dropped implements [Diagnostics].
+func (NoDiagnostics) Dropped(string) {}

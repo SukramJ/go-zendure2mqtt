@@ -1,3 +1,38 @@
+# Unreleased
+
+## Added
+
+- **Diagnostic reports** (go-bridgeui `diagreport`). Every start, every unit
+  that misses two polls in a row (local), every cloud login or broker
+  session that fails or drops, and every refused or failed `set` leaves a
+  report: steps with typed errors (the cloud's login code and message, the
+  unit's HTTP status, the broker's reason code) and the debug log of exactly
+  that operation, whatever `DEBUG` says. A diagnosis reads it into a stable
+  code with who acts and what to try (11 Zendure codes, e.g.
+  `local-unreachable`, `cloud-token-invalid`, `cloud-login-refused`; README
+  *Diagnostic reports*). The web UI's new **Diagnostics** section lists them,
+  downloads both variants and opens the issue form prefilled. The app token,
+  its app key and the passwords are in no variant — and are now masked on
+  the console log too; the public variant hashes serials, addresses and
+  names. Kept: the newest 20 per kind in `$ZENDURE_DATA_DIR/diagreports`
+  (add-on `/data/diagreports`), else the XDG state directory.
+- **Device profile and learn recording** for units with missing or wrong
+  values: every property and battery-pack value of the last report with
+  what the bridge makes of it (curated by `zendure.yaml`, state topic only,
+  unknown to the catalog or a code without a `value_map` entry), and a
+  recording of every value the unit reports while you operate it, with your
+  notes. New issue form *Device support* (`device_support.yml`, also in
+  German).
+- Bug report form: a *Diagnostic report* field; with the pasted report the
+  debug log and the device report are not needed (AI_POLICY.md updated).
+
+## Changed
+
+- Dependency: `github.com/SukramJ/go-bridgeui` 0.5.0 (was 0.4.1).
+- The cloud session's log records carry `subject=cloud`.
+- Issue guard pinned to `SukramJ/.github` v1.1.0, which accepts the
+  diagnostic report instead of the two files.
+
 # Version 0.18.0 (2026-12-13)
 
 ## Changed

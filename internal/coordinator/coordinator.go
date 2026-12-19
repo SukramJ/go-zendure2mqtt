@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	"sukramj.dev/go-hamqtt/discovery"
 	"sukramj.dev/go-hamqtt/publisher"
 	hagomqtt "sukramj.dev/go-hamqtt/publisher/gomqtt"
@@ -50,6 +51,9 @@ type Deps struct {
 	HASS    *hass.Discovery // nil when HA discovery is disabled
 	State   *state.Store    // nil when the diagnostic web UI is disabled
 	Logger  *slog.Logger
+
+	// Reports receives the command reports; nil records none.
+	Reports *diagreport.Store
 
 	// MQTTConnected reports the output broker link for the web UI's health;
 	// nil reads as disconnected.
@@ -117,6 +121,8 @@ type Coordinator struct {
 	// evcc is the shared evcc profile's battery-mode state, nil while
 	// EVCC_ENABLE is off — see evcc.go.
 	evcc *evccPlane
+
+	diag diagState
 }
 
 // lastReport is one device's latest report, kept for [Coordinator.PublishOnline].
@@ -646,19 +652,22 @@ func (c *Coordinator) onReading(ctx context.Context, r source.Reading) {
 // publish resolves a report (catalogued points + virtual switches) and emits
 // each point's state plus, on first sight, the HA discovery configs.
 func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *model.Report) {
-	points := process.Resolve(report, c.deps.Catalog)
-	points = append(points, c.switchPoints(report)...)
+	resolved := process.Resolve(report, c.deps.Catalog)
+	points := slices.Concat(resolved, c.switchPoints(report))
 
 	if c.deps.State != nil {
 		c.deps.State.Update(dev, report, points, c.deps.Cfg.Language)
 	}
+	// The last report of every unit: the birth replay's input, and the
+	// device profile's and a command report's readback.
+	c.lastMu.Lock()
+	if c.last == nil {
+		c.last = map[string]lastReport{}
+	}
+	c.last[dev.SN] = lastReport{dev: dev, report: report}
+	c.lastMu.Unlock()
+	c.diag.notify(dev.SN, resolved)
 	if c.deps.HASS != nil {
-		c.lastMu.Lock()
-		if c.last == nil {
-			c.last = map[string]lastReport{}
-		}
-		c.last[dev.SN] = lastReport{dev: dev, report: report}
-		c.lastMu.Unlock()
 		published := c.deps.HASS.Publish(ctx, dev, report, points)
 		// Clear any of our own retained discovery configs for this device
 		// that we no longer publish, so they do not linger as unavailable
@@ -1053,6 +1062,13 @@ func (c *Coordinator) rejectSet(ctx context.Context, sn, topic, payload string, 
 	} else {
 		attrs = append(attrs, slog.String("err", err.Error()))
 	}
+	// The unit's serial names the line's subject, so the command report
+	// finds it.
+	if !slices.ContainsFunc(attrs, func(a slog.Attr) bool { return a.Key == "sn" }) {
+		attrs = append(attrs, slog.String("sn", sn))
+	}
+	// After the log line, so the report's log holds it.
+	defer c.reportCommand(sn, topic, payload, event, err)
 	c.logger.LogAttrs(ctx, slog.LevelWarn, event, attrs...)
 	if c.deps.State != nil {
 		c.deps.State.AddProblem(state.Problem{

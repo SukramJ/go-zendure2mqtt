@@ -17,9 +17,11 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	"golang.org/x/sync/errgroup"
 
 	"sukramj.dev/go-hamqtt/publisher"
@@ -29,6 +31,7 @@ import (
 	"github.com/SukramJ/go-zendure2mqtt/internal/catalog"
 	"github.com/SukramJ/go-zendure2mqtt/internal/config"
 	"github.com/SukramJ/go-zendure2mqtt/internal/coordinator"
+	"github.com/SukramJ/go-zendure2mqtt/internal/diag"
 	"github.com/SukramJ/go-zendure2mqtt/internal/harender"
 	"github.com/SukramJ/go-zendure2mqtt/internal/hass"
 	"github.com/SukramJ/go-zendure2mqtt/internal/source"
@@ -51,12 +54,21 @@ func main() {
 	}
 
 	// One level for the whole process, so DEBUG and the maintenance
-	// topic's `loglevel` move the same handler.
+	// topic's `loglevel` move the same handler. It governs the console
+	// only: the capture keeps every debug record for the diagnostic
+	// reports, whatever the level.
 	level := new(slog.LevelVar)
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	// The redactor masks attributes keyed like secrets and every known
+	// secret value (the app token, its app key, the passwords) — on the
+	// console and in the reports alike.
+	redactor := diagreport.NewRedactor()
+	redactor.AddSecretKey(diag.SecretKeys...)
+	console := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr(redactor)})
+	capture := diagreport.NewCapture(console, diagreport.CaptureOptions{Redactor: redactor})
+	logger := slog.New(capture)
 	slog.SetDefault(logger)
 
-	if err := run(*configPath, *catalogPath, logger, level); err != nil {
+	if err := run(*configPath, *catalogPath, logger, level, capture); err != nil {
 		logger.Error("zendure2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
 	}
@@ -69,18 +81,30 @@ const supervisedEnv = config.EnvPrefix + "SUPERVISED"
 
 // run wires dependencies and blocks until the context is cancelled
 // (SIGINT/SIGTERM, or the maintenance restart) or a component fails.
-func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelVar) error {
+func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
 	logger.Info("zendure2mqtt.boot", slog.String("build", version.String()))
 
+	var cfgRef atomic.Pointer[config.Config]
+	reports := openReports(logger, capture, &cfgRef)
+	startup := reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
+	defer func() { startup.Finish(err) }()
+
+	step := startup.Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger)
+	step.End(err)
 	if err != nil {
 		return err
 	}
+	cfgRef.Store(cfg)
+	_, appKey, _ := cloud.DecodeToken(cfg.CloudAppToken)
+	capture.Redactor().AddSecret(diag.Secrets(cfg, appKey)...)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
 
+	step = startup.Step(diag.StepCatalog)
 	cat, err := catalog.LoadFile(catalogPath)
+	step.End(err)
 	if err != nil {
 		return err
 	}
@@ -97,6 +121,15 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 
 	// --- Backend (local HTTP polling or cloud) ---
 	backend := buildBackend(cfg, logger)
+	if d, ok := backend.(source.Diagnosable); ok {
+		// A unit is unreachable after two missed polls; one cloud
+		// failure is one.
+		failAfter := 2
+		if cfg.IsCloud() {
+			failAfter = 1
+		}
+		d.SetDiagnostics(&diag.Attempts{Store: reports, FailAfter: failAfter})
+	}
 
 	// --- Home Assistant runtime (Last Will, connected, retained configs, sweep) ---
 	//
@@ -154,7 +187,10 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	// subscribe path would only delay resubscription after a reconnect.
 	haLink.wire(hagomqtt.Split(breaker, mqttClient))
 
-	if err := lifecycle.Start(ctx); err != nil {
+	step = startup.Step(diag.StepMQTT)
+	err = lifecycle.Start(ctx)
+	step.End(err)
+	if err != nil {
 		return fmt.Errorf("mqtt: %w", err)
 	}
 	defer func() {
@@ -207,6 +243,7 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		Logger:     logger,
 		HARuntime:  haRuntime,
 		StatePlane: statePlane,
+		Reports:    reports,
 
 		MQTTConnected: mqttClient.IsConnected,
 	})
@@ -247,6 +284,8 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		announceInfo(ctx)
 	}
 
+	startup.Finish(nil)
+
 	logger.Info("zendure2mqtt.starting",
 		slog.String("connection", cfg.Connection), slog.String("mqtt", cfg.MQTTServer),
 		slog.Bool("hass", cfg.HASSEnable), slog.Bool("web", cfg.WebEnable), slog.String("lang", cfg.Language),
@@ -263,6 +302,9 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 			Password: cfg.WebPassword,
 			Language: cfg.Language,
 			Logger:   logger,
+
+			Reports:    reports,
+			Onboarding: coord.Onboarding(),
 		}, coord)
 		g.Go(func() error { return srv.Run(gctx) })
 	}
@@ -442,4 +484,54 @@ func newMQTTLifecycle(cfg mqtt.LifecycleConfig, client mqtt.Connector, breaker *
 	lc := mqtt.NewLifecycle(cfg, client)
 	lc.OnConnect(func(context.Context) { breaker.Reset() })
 	return lc
+}
+
+// openReports opens the diagnostic report store in diag.Dir; a directory
+// that cannot be created is no reason not to run: the reports then stay in
+// memory.
+func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config]) *diagreport.Store {
+	opts := diagreport.Options{
+		Dir:     diag.Dir(os.Getenv),
+		Bridge:  diag.Bridge(),
+		Capture: capture,
+		Catalog: diag.Catalog(),
+		Classifiers: []diagreport.Classifier{diag.Classifier(func() bool {
+			c := cfg.Load()
+			return c != nil && c.IsCloud()
+		})},
+		Describe:    diag.Describe,
+		Environment: diag.Environment(cfg.Load),
+		Logger:      logger,
+	}
+	reports, err := diagreport.Open(opts)
+	if err == nil {
+		return reports
+	}
+	logger.Warn("diagreport.open", slog.String("err", err.Error()),
+		slog.String("note", "diagnostic reports are kept in memory only"))
+	opts.Dir = ""
+	reports, err = diagreport.Open(opts)
+	if err != nil {
+		// Open fails only on its directory; without one it cannot.
+		panic("diagreport: " + err.Error())
+	}
+	return reports
+}
+
+// redactAttr masks a log attribute keyed like a secret and every known
+// secret value in a string attribute, for the console.
+func redactAttr(r *diagreport.Redactor) func([]string, slog.Attr) slog.Attr {
+	return func(_ []string, a slog.Attr) slog.Attr {
+		if r.SecretKey(a.Key) {
+			return slog.String(a.Key, diagreport.Redacted)
+		}
+		if a.Value.Kind() == slog.KindString {
+			if s := a.Value.String(); s != "" {
+				if red := r.Text(s); red != s {
+					return slog.String(a.Key, red)
+				}
+			}
+		}
+		return a
+	}
 }

@@ -140,3 +140,16 @@ username and password are the ones the *Mosquitto broker* add-on shows, or the
 
 Because nothing was re-keyed, the old release then re-adopts the same entities
 with their history intact. See the changelog for the full note.
+
+## Diagnostic reports
+
+The web UI's **Diagnostics** section lists a report for every start, every
+unit that misses two polls in a row, every cloud login or session that fails
+or drops, and every refused command — with the debug log of exactly that
+operation, whether or not `debug` is on, and a diagnosis with what to try.
+"Open issue" opens the bug form prefilled and copies the report; with it, the
+debug log and the device report are not needed. For a unit with missing
+values, "Create device profile" and a learn recording go into the *Device
+support* form. The app token and passwords are never in a report; the public
+variant hashes serial numbers, addresses and names. The newest 20 reports per
+kind are kept in `/data/diagreports`.

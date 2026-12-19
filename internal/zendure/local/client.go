@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,12 +46,16 @@ func FetchReport(ctx context.Context, hc *http.Client, host string) (*model.Repo
 		return nil, fmt.Errorf("local: read body: %w", err)
 	}
 	if len(body) > maxBodyBytes {
-		return nil, fmt.Errorf("local: GET %s: response exceeds %d bytes", url, maxBodyBytes)
+		return nil, badResponse{fmt.Errorf("local: GET %s: response exceeds %d bytes", url, maxBodyBytes)}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("local: GET %s: status %d", url, resp.StatusCode)
+		return nil, &StatusError{Method: http.MethodGet, URL: url, Status: resp.StatusCode}
 	}
-	return model.ParseReport(body)
+	rep, err := model.ParseReport(body)
+	if err != nil {
+		return nil, badResponse{err}
+	}
+	return rep, nil
 }
 
 // WriteProperties performs POST http://<host>/properties/write with the
@@ -73,7 +78,28 @@ func WriteProperties(ctx context.Context, hc *http.Client, host, sn string, prop
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBodyBytes))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("local: POST %s: status %d", url, resp.StatusCode)
+		return &StatusError{Method: http.MethodPost, URL: url, Status: resp.StatusCode}
 	}
 	return nil
+}
+
+// ErrBadResponse classes a device answer the bridge cannot use: too large
+// or not a report.
+var ErrBadResponse = errors.New("local: bad response")
+
+// badResponse marks err as [ErrBadResponse] and keeps its text.
+type badResponse struct{ err error }
+
+func (e badResponse) Error() string   { return e.err.Error() }
+func (e badResponse) Unwrap() []error { return []error{ErrBadResponse, e.err} }
+
+// StatusError is a device's HTTP answer other than success.
+type StatusError struct {
+	Method string
+	URL    string
+	Status int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("local: %s %s: status %d", e.Method, e.URL, e.Status)
 }

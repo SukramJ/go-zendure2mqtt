@@ -296,6 +296,45 @@ integration's options.
 See [`changelog.md`](changelog.md) for the full migration note, and
 [`addon/DOCS.md`](addon/DOCS.md) for the add-on's copy.
 
+## Diagnostic reports
+
+Every start, every unit that misses two polls in a row, every cloud login or
+session that fails or drops, and every refused or failed `set` leaves a
+**diagnostic report**: the steps with their typed errors (the cloud's login
+code, the unit's HTTP status, the broker's reason code) and the debug log of
+exactly that operation — whatever `DEBUG` is set to. A fixed table of codes
+reads it into a diagnosis with who acts and what to try. The web UI lists the
+reports under **Diagnostics**; "Open issue" opens the bug form prefilled and
+copies the report for pasting. No variant carries the app token, its app key
+or a password; the public one also hashes serial numbers, addresses and
+names.
+
+For a unit with missing or wrong values, **Create device profile** lists
+every property and battery-pack value of its last report with what the
+bridge makes of it (curated by `zendure.yaml`, state topic only, or unknown
+to the catalog), and a **learn recording** captures every value the unit
+reports while you operate it, with your notes. Both go into the *Device
+support* issue form.
+
+The newest 20 reports per kind are kept in `$ZENDURE_DATA_DIR/diagreports`
+(the add-on: `/data/diagreports`), else
+`$XDG_STATE_HOME/zendure2mqtt/diagreports` or
+`~/.local/state/zendure2mqtt/diagreports`; without a writable directory they
+stay in memory. In a container, mount a volume and set `ZENDURE_DATA_DIR`.
+
+| Code | Who acts | Meaning |
+| --- | --- | --- |
+| `local-unreachable` | network | the unit's local API did not answer two polls in a row (or a write) |
+| `local-bad-response` | unit | the unit answered with an HTTP error or not with a report |
+| `cloud-token-invalid` | you | `CLOUD_APP_TOKEN` does not decode to `<api_url>.<appKey>` |
+| `cloud-login-refused` | you | the cloud refused the login (its code and message are in the report) |
+| `cloud-unreachable` | network | the cloud API or broker did not answer |
+| `cloud-mqtt-failed` | Zendure | the cloud broker refused or ended the session, or a write found it down |
+| `catalog-invalid` | you | `zendure.yaml` could not be read |
+| `device-unknown`, `property-not-writable`, `value-invalid` | you | a `set` names an unknown unit, a read-only property or a value outside its range |
+| `write-refused` | unit | the unit answered a write with an HTTP error |
+| `config-invalid`, `mqtt-*`, `internal` | — | shared by all bridges (go-bridgeui) |
+
 ## Development
 
 ```bash
