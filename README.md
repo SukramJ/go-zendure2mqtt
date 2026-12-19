@@ -218,6 +218,8 @@ On by default (`MQTT_MAINTENANCE: false` disables them):
 | `<name>/maintenance/set/loglevel` | `error`, `warn`, `info` or `debug`; changes the daemon's log level until the next start |
 | `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`), exit 0 — only when a supervisor restarts the process and not within 30 s of the daemon's start; refused at `warn` otherwise |
 | `<name>/maintenance/stats` | retained process statistics every `MQTT_STATS_INTERVAL` seconds |
+| `<name>/maintenance/set/report` | a unit's serial number, as in its topics: cuts its device profile report (see [Diagnostic reports](#diagnostic-reports)) in the background; a request while one runs is dropped |
+| `<name>/maintenance/report` | retained head of the newest diagnostic report (`id`, `kind`, `subject`, `model`, `trigger`, `start`, `end`, `outcome`, `code`, `responsibility`, `summary`), published when a report is kept — for a Home Assistant notification |
 
 Whether a supervisor restarts the daemon is answered by
 `ZENDURE_SUPERVISED` (`1`/`true` or `0`/`false`) when set, otherwise detected

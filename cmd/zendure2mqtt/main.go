@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui"
 	"github.com/SukramJ/go-bridgeui/diagreport"
 	"golang.org/x/sync/errgroup"
 
@@ -85,7 +86,11 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	logger.Info("zendure2mqtt.boot", slog.String("build", version.String()))
 
 	var cfgRef atomic.Pointer[config.Config]
-	reports := openReports(logger, capture, &cfgRef)
+	// heads carries each kept report's head to `<name>/maintenance/report`
+	// once the broker is up, without holding up the operation.
+	heads := diagreport.NewHeads()
+	heads.Logger = logger
+	reports := openReports(logger, capture, &cfgRef, heads.Offer)
 	startup := reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
 	defer func() { startup.Finish(err) }()
 
@@ -263,7 +268,10 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		Supervised:          publisher.DetectSupervised(supervisedEnv),
 		Shutdown:            cancel,
 		StatsInterval:       publisher.StatsInterval(cfg.StatsIntervalSeconds()),
-		Logger:              logger,
+		Commands: map[string]publisher.MaintenanceHandler{
+			"report": reportCommand(ctx, &bridgeui.DeviceReports{Store: reports, Onboarding: coord.Onboarding(), Logger: logger}),
+		},
+		Logger: logger,
 	})
 	if err := instance.Register(coord.Commands()); err != nil {
 		return fmt.Errorf("mqtt: maintenance routes: %w", err)
@@ -294,6 +302,13 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return coord.Run(gctx) })
 	go func() { _ = instance.RunStats(gctx) }() // ErrStatsOff when disabled; never fatal
+	if instance.Maintenance() {
+		go func() {
+			_ = heads.Run(gctx, func(pctx context.Context, body []byte) error {
+				return instance.PublishMaintenance(pctx, body, "report")
+			})
+		}()
+	}
 
 	if cfg.WebEnable {
 		srv := web.New(web.Config{
@@ -486,10 +501,18 @@ func newMQTTLifecycle(cfg mqtt.LifecycleConfig, client mqtt.Connector, breaker *
 	return lc
 }
 
+// reportCommand is `<name>/maintenance/set/report`: the payload names a
+// unit by its serial number, as its topics do, and its device report is cut
+// in the background under the daemon's ctx — the handler's own ends when it
+// returns — one at a time.
+func reportCommand(ctx context.Context, reports *bridgeui.DeviceReports) publisher.MaintenanceHandler {
+	return func(_ context.Context, v publisher.SetValue) { reports.Request(ctx, v.Text) }
+}
+
 // openReports opens the diagnostic report store in diag.Dir; a directory
 // that cannot be created is no reason not to run: the reports then stay in
 // memory.
-func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config]) *diagreport.Store {
+func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], onReport func(diagreport.Summary)) *diagreport.Store {
 	opts := diagreport.Options{
 		Dir:     diag.Dir(os.Getenv),
 		Bridge:  diag.Bridge(),
@@ -501,6 +524,7 @@ func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.P
 		})},
 		Describe:    diag.Describe,
 		Environment: diag.Environment(cfg.Load),
+		OnReport:    onReport,
 		Logger:      logger,
 	}
 	reports, err := diagreport.Open(opts)

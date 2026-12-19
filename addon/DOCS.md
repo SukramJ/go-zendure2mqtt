@@ -98,6 +98,11 @@ statistics. `<name>/maintenance/set/restart` is refused in the add-on — the
 Supervisor does not restart an add-on that exits cleanly; restart it from Home
 Assistant instead.
 
+`<name>/maintenance/set/report` with a unit's serial number cuts its device
+profile report without the web UI, and the retained `<name>/maintenance/report`
+carries the head of the newest diagnostic report (`code`, `responsibility`,
+`summary`) for a notification.
+
 > **Security:** anyone who may publish on your broker can change the log
 > level. Use the broker's ACLs to keep other clients off
 > `<name>/maintenance/#`, or switch `mqtt_maintenance` off.
