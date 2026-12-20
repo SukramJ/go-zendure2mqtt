@@ -143,8 +143,8 @@ type Config struct {
 	// values in evcc's units and signs — and routes its batterymode command.
 	// Off by default: off publishes and subscribes nothing extra.
 	EVCCEnable bool `yaml:"EVCC_ENABLE"`
-	// EVCCBatteryModeTimeout is the time in seconds a `hold` or `charge`
-	// batterymode stands without evcc sending it again before the bridge
+	// EVCCBatteryModeTimeout is the time in seconds a batterymode other than
+	// `normal` stands without evcc sending it again before the bridge
 	// falls back to `normal`, so an evcc that stopped never leaves the
 	// battery locked. 0 (the default) switches the fallback off.
 	EVCCBatteryModeTimeout int `yaml:"EVCC_BATTERYMODE_TIMEOUT"`

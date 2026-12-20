@@ -21,7 +21,8 @@ import (
 // TestDocsSnippetMatchesTheProfile is the contract the shared profile asks
 // for: every topic the evcc.yaml in docs/evcc.md names is one this bridge
 // publishes (status) or routes (set), every getter reads `.val`, every setter
-// writes the command of its own name — also inside a watchdog — and every
+// writes the command of its own name — also inside a watchdog —, a meter with
+// a batterymode declares exactly the modes the bridge takes, and every
 // command is documented.
 func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 	t.Parallel()
@@ -99,9 +100,23 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 			}
 		}
 	}
+	modes := make([]any, 0, len(evcc.Modes()))
+	for _, m := range evcc.Modes() {
+		modes = append(modes, string(m))
+	}
 	for _, m := range doc.Meters {
 		if m["type"] != "custom" {
 			t.Errorf("meter %v: type %v, want custom", m["name"], m["type"])
+		}
+		// evcc cannot ask an MQTT setter for its modes and refuses a
+		// batterymode without a declared list (evcc-io/evcc#32648).
+		if _, ok := m["batterymode"]; ok {
+			got, _ := m["batterymodes"].([]any)
+			if !slices.Equal(got, modes) {
+				t.Errorf("meter %v: batterymodes %v, want %v", m["name"], m["batterymodes"], modes)
+			}
+		} else if _, ok := m["batterymodes"]; ok {
+			t.Errorf("meter %v: batterymodes without batterymode", m["name"])
 		}
 		for field, v := range m {
 			walk(field, v)

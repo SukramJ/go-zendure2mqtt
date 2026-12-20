@@ -26,10 +26,10 @@ import (
 // beside every report and turns a batterymode command into property writes.
 //
 // A battery mode is a state the bridge holds, not a property of the unit:
-// `hold` and `charge` overwrite the unit's acMode/inputLimit/outputLimit/
-// smartMode, and `normal` writes back exactly what they were before the first
-// of them. That saved state lives in memory only — a restart while `hold` or
-// `charge` is active forgets it, and a later `normal` then writes nothing
+// `holddischarge`, `charge` and `discharge` overwrite the unit's acMode/
+// inputLimit/outputLimit/smartMode, and `normal` writes back exactly what they
+// were before the first of them. That saved state lives in memory only — a
+// restart while one of them is active forgets it, and a later `normal` then writes nothing
 // (docs/evcc.md says so).
 
 // evccPlane is the per-unit battery-mode state. Every mode change runs under
@@ -49,7 +49,7 @@ type evccUnit struct {
 	// otherwise.
 	mode evcc.Mode
 	// saved is the controlled properties as they were before the first
-	// hold/charge; nil while `normal`.
+	// mode other than normal; nil while `normal`.
 	saved map[string]any
 	// lastCmd is when evcc last sent a batterymode, for the fallback.
 	lastCmd time.Time
@@ -144,21 +144,24 @@ func (c *Coordinator) applyEVCCSet(ctx context.Context, sn, role, key string, v 
 	}
 	if err := c.applyBatteryMode(ctx, dev, mode); err != nil {
 		se := &setError{event: "coordinator.write_failed", err: err, attrs: []slog.Attr{slog.String("sn", sn), slog.String("err", err.Error())}}
-		if errors.Is(err, errNoReport) {
+		switch {
+		case errors.Is(err, errNoReport):
 			se.kind = state.ErrNotReady
+		case errors.Is(err, evcc.ErrNoDischargePower):
+			se.event, se.kind = "coordinator.set_rejected", state.ErrInvalidValue
 		}
 		return se
 	}
 	return nil
 }
 
-// errNoReport refuses a hold/charge for a unit that has not reported yet:
+// errNoReport refuses a mode other than normal for a unit that has not reported yet:
 // there is nothing to save, so `normal` could never restore it.
 var errNoReport = errors.New("evcc: the unit has not reported yet, nothing to restore later")
 
 // applyBatteryMode moves one unit to mode.
 //
-// The first hold/charge out of `normal` saves the controlled properties;
+// The first mode out of `normal` saves the controlled properties;
 // `normal` writes them back and forgets them. Each step writes only what the
 // unit does not already report ([evcc.Diff]), so evcc re-sending an unchanged
 // mode costs no write — and a unit that drifted (a change in the Zendure app)
@@ -182,10 +185,15 @@ func (c *Coordinator) applyBatteryMode(ctx context.Context, dev source.Device, m
 			p.mu.Unlock()
 			return errNoReport
 		}
+		target, err := evcc.Target(mode, u.props, c.deps.Cfg.ChargeActiveW())
+		if err != nil {
+			p.mu.Unlock()
+			return err
+		}
 		if u.saved == nil {
 			u.saved = evcc.Snapshot(u.props)
 		}
-		want = evcc.Target(mode, u.props, c.deps.Cfg.ChargeActiveW())
+		want = target
 	}
 
 	write := evcc.Diff(want, u.props)
@@ -222,7 +230,7 @@ func (c *Coordinator) applyBatteryMode(ctx context.Context, dev source.Device, m
 	return nil
 }
 
-// evccFallback returns every unit whose hold/charge has stood longer than
+// evccFallback returns every unit whose mode other than normal has stood longer than
 // timeout without evcc sending it again to `normal` — EVCC_BATTERYMODE_TIMEOUT,
 // so an evcc that stopped never leaves a battery locked.
 func (c *Coordinator) evccFallback(ctx context.Context, timeout time.Duration) {

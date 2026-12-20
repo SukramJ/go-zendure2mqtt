@@ -1,3 +1,30 @@
+# Unreleased
+
+## Fixed
+
+- **evcc 0.321 starts with the documented `evcc.yaml`**: since
+  evcc-io/evcc#32648 evcc refuses a `batterymode` over MQTT unless the meter
+  declares its modes; the snippet in `docs/evcc.md` now carries
+  `batterymodes`, and its contract test checks that list against the modes
+  the bridge takes.
+
+## Added
+
+- **evcc battery limits**: `evcc/battery/minsoc`, `maxsoc` (from `minSoc` /
+  `socSet`, in %), `maxchargepower` and `maxdischargepower` (from
+  `chargeMaxLimit` / `inverseMaxPower`, in W) — what evcc's own Zendure
+  template reads — wired into the snippet.
+- **evcc battery mode `discharge` (5)**: forced discharge at the unit's
+  `inverseMaxPower` (`acMode` 2, `inputLimit` 0), restored by `normal` like
+  the other modes and covered by `EVCC_BATTERYMODE_TIMEOUT`; feeding into the
+  grid needs *Energy Export* in the Zendure app.
+
+## Changed
+
+- **evcc battery mode `hold` is now `holddischarge`**, evcc's name since
+  evcc-io/evcc#36103: the status topic and the web UI show `holddischarge`;
+  `hold` is still accepted as a command.
+
 # Version 0.19.0 (2026-12-20)
 
 ## Added

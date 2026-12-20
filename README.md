@@ -33,8 +33,9 @@ setup (pure Go, custom MQTT client, declarative catalog, distroless image).
 - **Virtual charge/discharge switches** — synthetic HA switches that write a mode
   + power-limit property set and derive their state from the report.
 - **evcc** — the shared evcc profile (with go-keba2mqtt and go-mtec2mqtt):
-  battery and PV meter values in evcc's units and signs plus evcc's battery
-  modes (`normal` / `hold` / `charge`), behind `EVCC_ENABLE`. See
+  battery and PV meter values in evcc's units and signs, the battery's soc
+  and power limits, plus evcc's battery modes (`normal` / `holddischarge` /
+  `charge` / `discharge`), behind `EVCC_ENABLE`. See
   [docs/evcc.md](docs/evcc.md).
 - **Diagnostic web UI** — optional embedded dashboard (Home Assistant
   Ingress-friendly), the shared [go-bridgeui](https://github.com/SukramJ/go-bridgeui)
@@ -112,7 +113,7 @@ snapshot), `/api/snapshot`, `/api/items` (writable items), `/api/config`,
 | `MQTT_STATS_INTERVAL` | `60` | Seconds between `<name>/maintenance/stats` publishes; `0` switches them off. |
 | `HASS_BIRTH_TOPIC` | *(empty)* | Where Home Assistant announces itself (its MQTT birth message). Empty means Home Assistant's default, `homeassistant/status`, whatever `HASS_BASE_TOPIC` is. Set it only if you changed the birth topic in the MQTT integration's options. |
 | `EVCC_ENABLE` | `false` | Publish the [evcc profile](docs/evcc.md) (`<name>/status/<sn>/evcc/…`) and accept evcc's battery mode. |
-| `EVCC_BATTERYMODE_TIMEOUT` | `0` | Seconds a `hold`/`charge` stands without evcc sending it again before the bridge returns to `normal`; `0` = off. |
+| `EVCC_BATTERYMODE_TIMEOUT` | `0` | Seconds a battery mode other than `normal` stands without evcc sending it again before the bridge returns to `normal`; `0` = off. |
 
 `MQTT_TLS_CA` / `MQTT_TLS_INSECURE` have no effect (and a warning is logged)
 while `MQTT_TLS` is false. The TLS keys apply to the output broker only; the

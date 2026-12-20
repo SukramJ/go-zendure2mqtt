@@ -150,12 +150,13 @@ func (c *Coordinator) Items() []state.ItemInfo {
 // in lang; the value is the token evcc's own commands carry.
 func batteryModeOptions(lang string) []state.Option {
 	labels := map[evcc.Mode][2]string{
-		evcc.ModeNormal: {"Normal", "Normal"},
-		evcc.ModeHold:   {"Hold (no discharge)", "Halten (nicht entladen)"},
-		evcc.ModeCharge: {"Charge from grid", "Aus dem Netz laden"},
+		evcc.ModeNormal:        {"Normal", "Normal"},
+		evcc.ModeHoldDischarge: {"Hold (no discharge)", "Halten (nicht entladen)"},
+		evcc.ModeCharge:        {"Charge from grid", "Aus dem Netz laden"},
+		evcc.ModeDischarge:     {"Discharge (feed in)", "Entladen (einspeisen)"},
 	}
 	out := make([]state.Option, 0, len(labels))
-	for _, m := range []evcc.Mode{evcc.ModeNormal, evcc.ModeHold, evcc.ModeCharge} {
+	for _, m := range evcc.Modes() {
 		label := labels[m][0]
 		if lang == "de" {
 			label = labels[m][1]
