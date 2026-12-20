@@ -61,7 +61,7 @@ body:
       required: true
     attributes:
       label: Version von go-zendure2mqtt
-      placeholder: 0.19.0
+      placeholder: 1.0.0
       description: >-
         `zendure2mqtt --version`, die Add-on-Version in Home Assistant oder die Zeile
         `zendure2mqtt.boot` am Anfang des Logs.

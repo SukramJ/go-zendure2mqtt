@@ -5,6 +5,15 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## 1.0.0
+
+First stable release. evcc 0.321 starts with the documented `evcc.yaml`
+again (the battery meter now declares `batterymodes`). The evcc profile
+gains the battery limits evcc reads (`minsoc`, `maxsoc`,
+`maxchargepower`, `maxdischargepower`) and the `discharge` mode (feed-in
+needs *Energy Export* in the Zendure app); `hold` is now called
+`holddischarge` and still accepted. No option changed.
+
 ## 0.19.0
 
 Diagnostic reports: every failed start, connection or `set` leaves a
