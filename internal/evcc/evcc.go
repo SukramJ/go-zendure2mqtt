@@ -8,8 +8,8 @@
 //	<name>/status/<sn>/evcc/<role>/<key>   {"val": …}  (evcc: `jq: .val`)
 //	<name>/set/<sn>/evcc/<role>/<key>      plain value or {"val": …}
 //
-// A Zendure unit has two roles: `battery` (power, soc, batterymode) and `pv`
-// (power, on units with solar inputs). Units and signs are evcc's: W and %,
+// A Zendure unit has two roles: `battery` (power, soc, the soc and power
+// limits, batterymode) and `pv` (power, on units with solar inputs). Units and signs are evcc's: W and %,
 // battery power positive while discharging, PV power positive while
 // producing. The units report no energy counters, so the profile's optional
 // `energy` / `returnenergy` keys are not published.
@@ -40,9 +40,13 @@ const (
 
 // Keys.
 const (
-	KeyPower       = "power"
-	KeySoC         = "soc"
-	KeyBatteryMode = "batterymode"
+	KeyPower             = "power"
+	KeySoC               = "soc"
+	KeyMinSoC            = "minsoc"
+	KeyMaxSoC            = "maxsoc"
+	KeyMaxChargePower    = "maxchargepower"
+	KeyMaxDischargePower = "maxdischargepower"
+	KeyBatteryMode       = "batterymode"
 )
 
 // Item is one profile item, `<role>/<key>`.
@@ -53,10 +57,14 @@ type Item struct {
 // labels are the items' display names (English, German) and units, for the
 // diagnostic web UI.
 var labels = map[Item][3]string{
-	{RoleBattery, KeyPower}:       {"Battery power", "Batterieleistung", "W"},
-	{RoleBattery, KeySoC}:         {"Battery state of charge", "Batterie-Ladestand", "%"},
-	{RoleBattery, KeyBatteryMode}: {"Battery mode", "Batteriemodus", ""},
-	{RolePV, KeyPower}:            {"PV power", "PV-Leistung", "W"},
+	{RoleBattery, KeyPower}:             {"Battery power", "Batterieleistung", "W"},
+	{RoleBattery, KeySoC}:               {"Battery state of charge", "Batterie-Ladestand", "%"},
+	{RoleBattery, KeyMinSoC}:            {"Battery minimum SoC", "Batterie-Mindestladestand", "%"},
+	{RoleBattery, KeyMaxSoC}:            {"Battery maximum SoC", "Batterie-Höchstladestand", "%"},
+	{RoleBattery, KeyMaxChargePower}:    {"Battery max charge power", "Batterie max. Ladeleistung", "W"},
+	{RoleBattery, KeyMaxDischargePower}: {"Battery max discharge power", "Batterie max. Entladeleistung", "W"},
+	{RoleBattery, KeyBatteryMode}:       {"Battery mode", "Batteriemodus", ""},
+	{RolePV, KeyPower}:                  {"PV power", "PV-Leistung", "W"},
 }
 
 // String is the item's path below [Group], `<role>/<key>`.
@@ -84,6 +92,10 @@ func StatusItems() []Item {
 	return []Item{
 		{RoleBattery, KeyPower},
 		{RoleBattery, KeySoC},
+		{RoleBattery, KeyMinSoC},
+		{RoleBattery, KeyMaxSoC},
+		{RoleBattery, KeyMaxChargePower},
+		{RoleBattery, KeyMaxDischargePower},
 		{RoleBattery, KeyBatteryMode},
 		{RolePV, KeyPower},
 	}
@@ -101,6 +113,9 @@ const (
 	propLevel       = "electricLevel"   // %
 	propSolarInput  = "solarInputPower" // W
 	propChargeLimit = "chargeMaxLimit"  // W
+	propInverseMax  = "inverseMaxPower" // W, the output (discharge) ceiling
+	propMinSoC      = "minSoc"          // deci-%
+	propSocSet      = "socSet"          // deci-%
 	propACMode      = "acMode"          // 1 input (charge), 2 output (discharge)
 	propInputLimit  = "inputLimit"      // W
 	propOutputLimit = "outputLimit"     // W
@@ -126,6 +141,19 @@ func Derive(props map[string]any) []Value {
 	if v, ok := number(props, propLevel); ok {
 		out = append(out, Value{Item{RoleBattery, KeySoC}, v})
 	}
+	// The limits evcc's own zendure-solarflow-battery template reads.
+	if v, ok := number(props, propMinSoC); ok {
+		out = append(out, Value{Item{RoleBattery, KeyMinSoC}, v / 10})
+	}
+	if v, ok := number(props, propSocSet); ok {
+		out = append(out, Value{Item{RoleBattery, KeyMaxSoC}, v / 10})
+	}
+	if v, ok := number(props, propChargeLimit); ok {
+		out = append(out, Value{Item{RoleBattery, KeyMaxChargePower}, v})
+	}
+	if v, ok := number(props, propInverseMax); ok {
+		out = append(out, Value{Item{RoleBattery, KeyMaxDischargePower}, v})
+	}
 	if v, ok := number(props, propSolarInput); ok {
 		out = append(out, Value{Item{RolePV, KeyPower}, v})
 	}
@@ -135,57 +163,82 @@ func Derive(props map[string]any) []Value {
 // Mode is an evcc battery mode.
 type Mode string
 
-// The battery modes the profile supports.
+// The battery modes the profile supports, named as evcc names them (evcc
+// renamed `hold` to `holddischarge`, evcc-io/evcc#36103).
 const (
-	ModeNormal Mode = "normal"
-	ModeHold   Mode = "hold"
-	ModeCharge Mode = "charge"
+	ModeNormal        Mode = "normal"
+	ModeHoldDischarge Mode = "holddischarge"
+	ModeCharge        Mode = "charge"
+	ModeDischarge     Mode = "discharge"
 )
+
+// Modes lists the supported battery modes in evcc's order — what an
+// evcc.yaml declares as `batterymodes`, since evcc cannot ask an MQTT setter.
+func Modes() []Mode {
+	return []Mode{ModeNormal, ModeHoldDischarge, ModeCharge, ModeDischarge}
+}
 
 // ErrMode is returned for a batterymode payload the profile does not take.
 var ErrMode = errors.New("evcc: unsupported batterymode")
 
 // ParseMode reads a batterymode command: evcc's own integers (1 normal,
-// 2 hold, 3 charge — what its custom meter sends) or the tokens, in any case.
-// evcc's holdcharge (4) and discharge (5) are refused.
+// 2 holddischarge, 3 charge, 5 discharge — what its custom meter sends) or
+// the names, in any case; `hold` is the name before evcc-io/evcc#36103. evcc's
+// holdcharge (4) is refused.
 func ParseMode(s string) (Mode, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "1", string(ModeNormal):
 		return ModeNormal, nil
-	case "2", string(ModeHold):
-		return ModeHold, nil
+	case "2", string(ModeHoldDischarge), "hold":
+		return ModeHoldDischarge, nil
 	case "3", string(ModeCharge):
 		return ModeCharge, nil
+	case "5", string(ModeDischarge):
+		return ModeDischarge, nil
 	}
-	return "", fmt.Errorf("%w: %q (want 1/normal, 2/hold or 3/charge)", ErrMode, s)
+	return "", fmt.Errorf("%w: %q (want 1/normal, 2/holddischarge, 3/charge or 5/discharge)", ErrMode, s)
 }
 
+// ErrNoDischargePower refuses `discharge` on a unit that reports no
+// inverseMaxPower: there is no output ceiling to discharge at.
+var ErrNoDischargePower = errors.New("evcc: discharge needs the unit's inverseMaxPower (max output power), which it does not report")
+
 // controlled are the properties a battery mode may write; their values before
-// the first hold/charge are what `normal` restores.
+// the first mode other than normal are what `normal` restores.
 var controlled = []string{propACMode, propInputLimit, propOutputLimit, propSmartMode}
 
 // Target is the property set a mode asks for. chargeW is the input limit
 // `charge` writes when the unit does not report chargeMaxLimit.
 //
-//   - hold: outputLimit 0 — the battery no longer discharges, charging from
-//     surplus stays as it was.
+//   - holddischarge: outputLimit 0 — the battery no longer discharges,
+//     charging from surplus stays as it was.
 //   - charge: acMode 1 (input) at the unit's chargeMaxLimit, outputLimit 0.
+//   - discharge: acMode 2 (output) at the unit's inverseMaxPower,
+//     inputLimit 0 — feeds the battery into the house and grid, as evcc's own
+//     zendure-solarflow-battery template does; [ErrNoDischargePower] when the
+//     unit reports no inverseMaxPower above 0.
 //
-// Both write smartMode 1 so frequent evcc changes are not persisted to flash;
+// All write smartMode 1 so frequent evcc changes are not persisted to flash;
 // `normal` has no target of its own, it restores what was saved.
-func Target(m Mode, props map[string]any, chargeW int) map[string]any {
+func Target(m Mode, props map[string]any, chargeW int) (map[string]any, error) {
 	switch m {
-	case ModeHold:
-		return map[string]any{propSmartMode: 1, propOutputLimit: 0}
+	case ModeHoldDischarge:
+		return map[string]any{propSmartMode: 1, propOutputLimit: 0}, nil
 	case ModeCharge:
 		limit := chargeW
 		if v, ok := number(props, propChargeLimit); ok && v > 0 {
 			limit = int(math.Round(v))
 		}
-		return map[string]any{propSmartMode: 1, propACMode: 1, propInputLimit: limit, propOutputLimit: 0}
+		return map[string]any{propSmartMode: 1, propACMode: 1, propInputLimit: limit, propOutputLimit: 0}, nil
+	case ModeDischarge:
+		v, ok := number(props, propInverseMax)
+		if !ok || v <= 0 {
+			return nil, ErrNoDischargePower
+		}
+		return map[string]any{propSmartMode: 1, propACMode: 2, propInputLimit: 0, propOutputLimit: int(math.Round(v))}, nil
 	case ModeNormal:
 	}
-	return nil
+	return nil, nil
 }
 
 // Snapshot returns the controlled properties as props reports them, the

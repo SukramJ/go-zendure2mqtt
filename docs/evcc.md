@@ -9,6 +9,7 @@ through evcc's battery modes; the bridge stays the unit's only client.
 
 Enable it with `EVCC_ENABLE: true` (env `ZENDURE_EVCC_ENABLE`, add-on option
 `evcc_enable`). Works the same for the `local` and the `cloud` transport.
+The snippet below is checked against evcc 0.321.
 
 ## Topics
 
@@ -26,46 +27,64 @@ every status value with `jq: .val`.
 | --- | --- | --- |
 | `battery/power` | W | `packInputPower − outputPackPower`: positive while discharging, negative while charging |
 | `battery/soc` | % | `electricLevel` |
-| `battery/batterymode` | — | `normal` · `hold` · `charge`, the mode the bridge last applied (`normal` at start) |
+| `battery/minsoc` | % | `minSoc` (discharge limit) |
+| `battery/maxsoc` | % | `socSet` (charge limit) |
+| `battery/maxchargepower` | W | `chargeMaxLimit` |
+| `battery/maxdischargepower` | W | `inverseMaxPower` |
+| `battery/batterymode` | — | `normal` · `holddischarge` · `charge` · `discharge`, the mode the bridge last applied (`normal` at start) |
 | `pv/power` | W | `solarInputPower`, only on units that report solar inputs |
 
-Zendure units report no energy counters, so the profile's optional `energy`
+The four limits are the ones evcc's own `zendure-solarflow-battery` template
+reads; each is published once the unit reports its property. Zendure units
+report no energy counters, so the profile's optional `energy`
 and `returnenergy` are not published.
 
 | Command item | Payload | Effect |
 | --- | --- | --- |
-| `battery/batterymode` | `1` / `2` / `3` (what evcc sends) or `normal` / `hold` / `charge` | see below |
+| `battery/batterymode` | `1` / `2` / `3` / `5` (what evcc sends) or `normal` / `holddischarge` / `charge` / `discharge` (`hold`, evcc's name before evcc-io/evcc#36103, still works) | see below |
 
 ### Battery modes
 
 | Mode | Writes |
 | --- | --- |
-| `hold` | `outputLimit` 0 — no discharge; charging stays as it was |
+| `holddischarge` | `outputLimit` 0 — no discharge; charging stays as it was |
 | `charge` | `acMode` 1 (input), `inputLimit` = the unit's `chargeMaxLimit` (or `CHARGE_ACTIVE_VALUE` when it reports none), `outputLimit` 0 |
-| `normal` | `acMode`, `inputLimit`, `outputLimit` and `smartMode` exactly as they were before the first `hold`/`charge` |
+| `discharge` | `acMode` 2 (output), `outputLimit` = the unit's `inverseMaxPower`, `inputLimit` 0 — refused with a warning while the unit reports no `inverseMaxPower` above 0 |
+| `normal` | `acMode`, `inputLimit`, `outputLimit` and `smartMode` exactly as they were before the first other mode |
 
-`hold` and `charge` also write `smartMode` 1, so evcc's frequent changes are
-not written to the unit's flash; `normal` restores the previous `smartMode`
-with the rest. evcc's `holdcharge` (4) and `discharge` (5) are refused with a
-warning.
+The other modes also write `smartMode` 1, so evcc's frequent changes are not
+written to the unit's flash; `normal` restores the previous `smartMode` with
+the rest. evcc's `holdcharge` (4) is refused with a warning.
+
+`discharge` is evcc's forced discharge (feed-in when the tariff pays for
+it). Beyond the house's own consumption the unit only feeds into the grid
+with **Energy Export** enabled in the Zendure app — the same requirement
+evcc's own template states.
 
 Only what differs is written: a mode evcc re-sends unchanged costs no write,
 and a unit that drifted (a change in the Zendure app) is put back on the next
 re-send.
 
 **Restart caveat:** the settings `normal` restores are kept in memory. If the
-bridge restarts while `hold` or `charge` is active, it starts in `normal`
+bridge restarts while another mode is active, it starts in `normal`
 without them, and a later `normal` from evcc writes nothing — set the unit's
 limits once by hand (Home Assistant or the Zendure app) in that case.
 
 `EVCC_BATTERYMODE_TIMEOUT` (seconds, default 0 = off; add-on option
-`evcc_batterymode_timeout`) returns the unit to `normal` when a `hold` or
-`charge` stands that long without evcc sending a battery mode again, so an
+`evcc_batterymode_timeout`) returns the unit to `normal` when another mode
+stands that long without evcc sending a battery mode again, so an
 evcc that stopped never leaves the battery locked. evcc sends a mode only when
 it changes; wrap the setter in evcc's `watchdog` (below) so it repeats, and set
 the timeout to at least twice the watchdog's, e.g. `120`.
 
 ## evcc.yaml
+
+evcc cannot ask an MQTT setter which battery modes it supports, so the meter
+declares them in `batterymodes` — since evcc-io/evcc#32648 evcc refuses a
+`batterymode` without that list (`battery mode: no supported modes, add
+batteryModes`) and does not start. The names are evcc's (`hold` became
+`holddischarge` in evcc-io/evcc#36103); leave out `discharge` if the battery
+should never feed in.
 
 Replace `HOA1NAH9KT2N0J` with your unit's serial and `zendure` with your
 `MQTT_TOPIC` if you changed it. Leave out the `pv` meter on units without
@@ -83,6 +102,22 @@ meters:
       source: mqtt
       topic: zendure/status/HOA1NAH9KT2N0J/evcc/battery/soc
       jq: .val
+    minsoc:
+      source: mqtt
+      topic: zendure/status/HOA1NAH9KT2N0J/evcc/battery/minsoc
+      jq: .val
+    maxsoc:
+      source: mqtt
+      topic: zendure/status/HOA1NAH9KT2N0J/evcc/battery/maxsoc
+      jq: .val
+    maxchargepower:
+      source: mqtt
+      topic: zendure/status/HOA1NAH9KT2N0J/evcc/battery/maxchargepower
+      jq: .val
+    maxdischargepower:
+      source: mqtt
+      topic: zendure/status/HOA1NAH9KT2N0J/evcc/battery/maxdischargepower
+      jq: .val
     batterymode:
       source: watchdog
       timeout: 60s
@@ -90,6 +125,7 @@ meters:
       set:
         source: mqtt
         topic: zendure/set/HOA1NAH9KT2N0J/evcc/battery/batterymode
+    batterymodes: ["normal", "holddischarge", "charge", "discharge"]
     capacity: 2.88 # kWh, the capacity of your packs
   - name: zendure_pv
     type: custom

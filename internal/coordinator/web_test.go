@@ -148,7 +148,7 @@ func TestItems(t *testing.T) {
 			t.Errorf("ac_mode options in German = %+v", it.Options)
 		}
 	}
-	if mode == nil || len(mode.Options) != 3 || mode.Options[1].Value != "hold" || mode.Name != "Batteriemodus" {
+	if mode == nil || len(mode.Options) != 4 || mode.Options[1].Value != "holddischarge" || mode.Name != "Batteriemodus" {
 		t.Errorf("battery mode item = %+v", mode)
 	}
 }

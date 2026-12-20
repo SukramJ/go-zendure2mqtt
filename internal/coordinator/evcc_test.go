@@ -110,7 +110,7 @@ func TestEVCCStatusItems(t *testing.T) {
 	}
 }
 
-// hold → hold → normal: the first hold saves and writes, the re-send writes
+// holddischarge → hold → normal: the first holddischarge saves and writes, the re-send writes
 // nothing, normal restores exactly what was there.
 func TestEVCCBatteryModeRestores(t *testing.T) {
 	r := newEVCCRig(t)
@@ -121,10 +121,11 @@ func TestEVCCBatteryModeRestores(t *testing.T) {
 	if want := []map[string]any{{"smartMode": 1, "outputLimit": 0}}; !equalWrites(writes, want) {
 		t.Fatalf("hold wrote %v, want %v", writes, want)
 	}
-	if got := r.status(t, "battery/batterymode"); got != "hold" {
-		t.Fatalf("batterymode = %v, want hold", got)
+	if got := r.status(t, "battery/batterymode"); got != "holddischarge" {
+		t.Fatalf("batterymode = %v, want holddischarge", got)
 	}
 
+	// evcc's name before evcc-io/evcc#36103 is the same mode.
 	r.mode(t, `{"val":"hold"}`)
 	if writes := r.backend.take(); len(writes) != 0 {
 		t.Fatalf("an unchanged hold wrote %v", writes)
@@ -146,6 +147,32 @@ func TestEVCCBatteryModeRestores(t *testing.T) {
 	}
 }
 
+// discharge feeds in at the unit's inverseMaxPower, and normal restores what
+// was there before it.
+func TestEVCCDischarge(t *testing.T) {
+	r := newEVCCRig(t)
+	props := discharging()
+	props["inverseMaxPower"] = float64(1200)
+	r.report(t, props)
+
+	r.mode(t, "5")
+	want := []map[string]any{{"smartMode": 1, "outputLimit": 1200}}
+	if writes := r.backend.take(); !equalWrites(writes, want) {
+		t.Fatalf("discharge wrote %v, want %v", writes, want)
+	}
+	if got := r.status(t, "battery/batterymode"); got != "discharge" {
+		t.Fatalf("batterymode = %v, want discharge", got)
+	}
+	if got := r.status(t, "battery/maxdischargepower"); got != float64(1200) {
+		t.Fatalf("maxdischargepower = %v, want 1200", got)
+	}
+	r.mode(t, "1")
+	want = []map[string]any{{"outputLimit": 800, "smartMode": 0}}
+	if writes := r.backend.take(); !equalWrites(writes, want) {
+		t.Fatalf("normal wrote %v, want %v", writes, want)
+	}
+}
+
 // After a restart there is nothing saved: normal writes nothing.
 func TestEVCCNormalWithoutSavedStateWritesNothing(t *testing.T) {
 	r := newEVCCRig(t)
@@ -163,12 +190,14 @@ func TestEVCCRejects(t *testing.T) {
 	r.mode(t, "2") // no report yet: nothing to save
 	r.report(t, discharging())
 	r.mode(t, "4")
-	r.mode(t, "discharge")
+	r.mode(t, "holdcharge")
+	r.mode(t, "5") // the report carries no inverseMaxPower
 	if writes := r.backend.take(); len(writes) != 0 {
 		t.Fatalf("rejected commands wrote %v", writes)
 	}
 	logs := r.logs.String()
-	if strings.Count(logs, "coordinator.set_rejected") != 2 || !strings.Contains(logs, "not reported yet") {
+	if strings.Count(logs, "coordinator.set_rejected") != 3 || !strings.Contains(logs, "not reported yet") ||
+		!strings.Contains(logs, "inverseMaxPower") {
 		t.Fatalf("rejections not logged:\n%s", logs)
 	}
 	cmd, ok := r.coord.commands.Route(testName + "/set/" + goldenUnit().SN + "/evcc/battery/soc")
@@ -264,13 +293,14 @@ func TestEVCCMirroredToWebUI(t *testing.T) {
 	}
 
 	r.mode(t, "hold")
-	if e := evccEntries(t, st)["evcc/battery/batterymode"]; e.Value != "hold" {
-		t.Errorf("batterymode after hold = %v, want hold", e.Value)
+	if e := evccEntries(t, st)["evcc/battery/batterymode"]; e.Value != "holddischarge" {
+		t.Errorf("batterymode after hold = %v, want holddischarge", e.Value)
 	}
-	// The unit's next report replaces its own entries; the profile stays.
+	// The unit's next report replaces its own entries; the profile stays
+	// (power, soc, maxchargepower, batterymode).
 	r.report(t, discharging())
-	if n := len(evccEntries(t, st)); n != 3 {
-		t.Errorf("evcc entries after a report = %d, want 3", n)
+	if n := len(evccEntries(t, st)); n != 4 {
+		t.Errorf("evcc entries after a report = %d, want 4", n)
 	}
 }
 

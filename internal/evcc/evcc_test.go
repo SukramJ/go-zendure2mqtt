@@ -54,14 +54,15 @@ func TestDerivePartial(t *testing.T) {
 func TestParseMode(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]evcc.Mode{
-		"1": evcc.ModeNormal, "2": evcc.ModeHold, "3": evcc.ModeCharge,
-		"normal": evcc.ModeNormal, "HOLD": evcc.ModeHold, "\t2\n": evcc.ModeHold, "Charge": evcc.ModeCharge,
+		"1": evcc.ModeNormal, "2": evcc.ModeHoldDischarge, "3": evcc.ModeCharge, "5": evcc.ModeDischarge,
+		"normal": evcc.ModeNormal, "HOLD": evcc.ModeHoldDischarge, "holddischarge": evcc.ModeHoldDischarge,
+		"\t2\n": evcc.ModeHoldDischarge, "Charge": evcc.ModeCharge, "discharge": evcc.ModeDischarge,
 	} {
 		if got, err := evcc.ParseMode(in); err != nil || got != want {
 			t.Errorf("ParseMode(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"4", "5", "holdcharge", "discharge", "", "on"} {
+	for _, in := range []string{"0", "4", "6", "holdcharge", "", "on"} {
 		if _, err := evcc.ParseMode(in); !errors.Is(err, evcc.ErrMode) {
 			t.Errorf("ParseMode(%q) err = %v, want ErrMode", in, err)
 		}
@@ -70,20 +71,66 @@ func TestParseMode(t *testing.T) {
 
 func TestTargets(t *testing.T) {
 	t.Parallel()
-	props := map[string]any{"chargeMaxLimit": float64(2400)}
-	if got, want := evcc.Target(evcc.ModeHold, props, 1200), map[string]any{"smartMode": 1, "outputLimit": 0}; !maps.Equal(got, want) {
-		t.Errorf("hold = %v, want %v", got, want)
+	props := map[string]any{"chargeMaxLimit": float64(2400), "inverseMaxPower": float64(800)}
+	target := func(m evcc.Mode, props map[string]any) map[string]any {
+		t.Helper()
+		got, err := evcc.Target(m, props, 1200)
+		if err != nil {
+			t.Fatalf("%s: %v", m, err)
+		}
+		return got
+	}
+	if got, want := target(evcc.ModeHoldDischarge, props), map[string]any{"smartMode": 1, "outputLimit": 0}; !maps.Equal(got, want) {
+		t.Errorf("holddischarge = %v, want %v", got, want)
 	}
 	want := map[string]any{"smartMode": 1, "acMode": 1, "inputLimit": 2400, "outputLimit": 0}
-	if got := evcc.Target(evcc.ModeCharge, props, 1200); !maps.Equal(got, want) {
+	if got := target(evcc.ModeCharge, props); !maps.Equal(got, want) {
 		t.Errorf("charge = %v, want %v", got, want)
 	}
 	// Without chargeMaxLimit, the configured charge power.
-	if got := evcc.Target(evcc.ModeCharge, nil, 1200); got["inputLimit"] != 1200 {
+	if got := target(evcc.ModeCharge, nil); got["inputLimit"] != 1200 {
 		t.Errorf("charge fallback inputLimit = %v, want 1200", got["inputLimit"])
 	}
-	if got := evcc.Target(evcc.ModeNormal, props, 1200); got != nil {
+	want = map[string]any{"smartMode": 1, "acMode": 2, "inputLimit": 0, "outputLimit": 800}
+	if got := target(evcc.ModeDischarge, props); !maps.Equal(got, want) {
+		t.Errorf("discharge = %v, want %v", got, want)
+	}
+	// Without an output ceiling there is nothing to discharge at.
+	for _, p := range []map[string]any{nil, {"inverseMaxPower": float64(0)}} {
+		if _, err := evcc.Target(evcc.ModeDischarge, p, 1200); !errors.Is(err, evcc.ErrNoDischargePower) {
+			t.Errorf("discharge with %v: err = %v, want ErrNoDischargePower", p, err)
+		}
+	}
+	if got := target(evcc.ModeNormal, props); got != nil {
 		t.Errorf("normal has a target: %v", got)
+	}
+}
+
+// The limits are evcc's units: deci-percent becomes percent.
+func TestDeriveLimits(t *testing.T) {
+	t.Parallel()
+	got := values(evcc.Derive(map[string]any{
+		"minSoc": float64(150), "socSet": float64(950),
+		"chargeMaxLimit": float64(1200), "inverseMaxPower": float64(800),
+	}))
+	want := map[evcc.Item]any{
+		{Role: evcc.RoleBattery, Key: evcc.KeyMinSoC}:            float64(15),
+		{Role: evcc.RoleBattery, Key: evcc.KeyMaxSoC}:            float64(95),
+		{Role: evcc.RoleBattery, Key: evcc.KeyMaxChargePower}:    float64(1200),
+		{Role: evcc.RoleBattery, Key: evcc.KeyMaxDischargePower}: float64(800),
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("limits: %v, want %v", got, want)
+	}
+}
+
+// Modes are evcc's names, and each parses back to itself.
+func TestModes(t *testing.T) {
+	t.Parallel()
+	for _, m := range evcc.Modes() {
+		if got, err := evcc.ParseMode(string(m)); err != nil || got != m {
+			t.Errorf("ParseMode(%q) = %q, %v", m, got, err)
+		}
 	}
 }
 
@@ -100,7 +147,10 @@ func TestSnapshotAndDiff(t *testing.T) {
 	if d := evcc.Diff(snap, props); d != nil {
 		t.Fatalf("diff of a state against itself = %v", d)
 	}
-	hold := evcc.Target(evcc.ModeHold, props, 1200)
+	hold, err := evcc.Target(evcc.ModeHoldDischarge, props, 1200)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if d, want := evcc.Diff(hold, props), map[string]any{"smartMode": 1, "outputLimit": 0}; !maps.Equal(d, want) {
 		t.Fatalf("hold diff %v, want %v", d, want)
 	}
