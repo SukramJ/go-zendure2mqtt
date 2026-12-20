@@ -1,4 +1,4 @@
-# Unreleased
+# Version 0.19.0 (2026-12-20)
 
 ## Added
 
@@ -37,7 +37,8 @@
 
 ## Changed
 
-- Dependency: `github.com/SukramJ/go-bridgeui` 0.5.0 (was 0.4.1).
+- Dependency: `github.com/SukramJ/go-bridgeui` 0.7.0 (was 0.4.1).
+- Dependency: `sukramj.dev/go-hamqtt` 0.45.0 (was 0.44.0).
 - The cloud session's log records carry `subject=cloud`.
 - Issue guard pinned to `SukramJ/.github` v1.1.0, which accepts the
   diagnostic report instead of the two files.

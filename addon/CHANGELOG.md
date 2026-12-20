@@ -5,6 +5,16 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## 0.19.0
+
+Diagnostic reports: every failed start, connection or `set` leaves a
+report with a stable code, who acts and what to try, without passwords or
+the app token. The web UI's new Diagnostics section lists them and opens
+the issue form prefilled; a device profile and a learn recording help to
+integrate units with missing values. `maintenance/set/report` cuts a
+profile over MQTT, `maintenance/report` carries the newest report's head.
+Reports are kept in `/data/diagreports`. No option changed.
+
 ## 0.18.0
 
 Updated MQTT, Home Assistant and web-UI libraries (Home Assistant
