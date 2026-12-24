@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,6 +49,10 @@ func Load(r io.Reader, env Env) (*Config, error) {
 		raw = map[string]any{}
 	}
 
+	raw, err := canonicalKeys(raw)
+	if err != nil {
+		return nil, err
+	}
 	if env != nil {
 		applyEnvOverrides(raw, env)
 	}
@@ -67,6 +72,48 @@ func Load(r io.Reader, env Env) (*Config, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// canonicalKeys returns raw with every key in upper case, those of the devices
+// in LOCAL_DEVICES included. yaml.v3 compares a key with the field's tag
+// exactly and drops one it does not know, so "refresh: 30" would have no effect
+// and nobody would be told. A key given twice in different case is refused,
+// because either choice would be a guess.
+func canonicalKeys(raw map[string]any) (map[string]any, error) {
+	var issues []string
+	var walk func(path string, v any) any
+	walk = func(path string, v any) any {
+		switch v := v.(type) {
+		case map[string]any:
+			if path != "" {
+				path += "."
+			}
+			out := make(map[string]any, len(v))
+			for k, val := range v {
+				key := strings.ToUpper(k)
+				if _, dup := out[key]; dup {
+					issues = append(issues, fmt.Sprintf("%s%s is set more than once (keys differ only in case)", path, key))
+					continue
+				}
+				out[key] = walk(path+key, val)
+			}
+			return out
+		case []any:
+			out := make([]any, len(v))
+			for i, val := range v {
+				out[i] = walk(fmt.Sprintf("%s[%d]", path, i), val)
+			}
+			return out
+		default:
+			return v
+		}
+	}
+	out, _ := walk("", raw).(map[string]any)
+	if len(issues) > 0 {
+		slices.Sort(issues)
+		return nil, &ValidationError{Issues: issues}
+	}
+	return out, nil
 }
 
 // LoadFile is a convenience wrapper around [Load] that opens path itself.
@@ -116,7 +163,8 @@ func configCandidates(env Env, name string) []string {
 }
 
 // applyEnvOverrides walks every ZENDURE_<KEY>=value pair and sets
-// raw[KEY] = coerced(value). The raw map is mutated in place.
+// raw[KEY] = coerced(value), KEY in upper case like the keys of the file. The
+// raw map is mutated in place.
 //
 // Coercion is per target field type: a value bound for a bool/int/float field
 // is parsed accordingly, while a value bound for a string field (or an unknown
@@ -133,7 +181,7 @@ func applyEnvOverrides(raw map[string]any, env Env) {
 		if !strings.HasPrefix(key, EnvPrefix) {
 			continue
 		}
-		cfgKey := key[len(EnvPrefix):]
+		cfgKey := strings.ToUpper(key[len(EnvPrefix):])
 		if cfgKey == "" {
 			continue
 		}

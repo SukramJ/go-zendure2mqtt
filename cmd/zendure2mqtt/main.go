@@ -45,7 +45,7 @@ import (
 
 func main() {
 	configPath := flag.String("config", "", "path to config.yaml (default: search standard locations)")
-	catalogPath := flag.String("catalog", "zendure.yaml", "path to the property catalog")
+	catalogPath := flag.String("catalog", catalog.Locate(), "path to the property catalog")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
