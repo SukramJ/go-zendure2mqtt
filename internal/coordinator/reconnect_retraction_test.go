@@ -18,12 +18,11 @@ import (
 // brokerClient is the one fake in this package that distinguishes "the
 // transport accepted the write" from "the broker holds the value".
 //
-// Every other fake here conflates them, and that is exactly the conflation
-// under test. This bridge publishes its whole discovery plane at QoS 0, so
-// Publish returning nil means Write and Flush returned — not that anything
-// reached a broker. On a socket that is already going away those two answers
-// differ for as long as the kernel buffer accepts bytes, which is long
-// enough for all 29 retractions of a boot.
+// The other fakes here conflate them. This bridge publishes its whole discovery
+// plane at QoS 0, so Publish returning nil means Write and Flush returned — not
+// that anything reached a broker. On a socket that is already going away those
+// two answers differ for as long as the kernel buffer accepts bytes, which is
+// long enough for all 29 retractions of a boot.
 type brokerClient struct {
 	mu sync.Mutex
 	// retained is what the broker actually holds: the truth Home Assistant
@@ -154,18 +153,14 @@ func (b *brokerClient) legacyStillRetained(t *testing.T) int {
 // and nothing else. There is no error on the wire and none in this daemon's
 // log — both publishes "succeeded" — and the entities do not appear.
 //
-// The same shape shipped in go-mtec2mqtt and was measured there as
-// `retractions re-sent = 0, document published = true, configs still
-// retained = 1`. The fix three sibling bridges reached is to rebuild the
-// whole Runtime per connection; this one calls Runtime.Reset from
-// PublishOnline instead, because Runtime.Declared() is load-bearing for
-// sweepOrphans here — it is the claim set that keeps a second device's
-// documents from being judged orphans — and a rebuilt runtime starts with it
-// empty. Reset clears the per-connection half and keeps Declared.
+// PublishOnline calls Runtime.Reset for this rather than building a new Runtime
+// per connection, because Runtime.Declared() is load-bearing for sweepOrphans
+// here — it is the claim set that keeps a second device's documents from being
+// judged orphans — and a rebuilt runtime starts with it empty. Reset clears the
+// per-connection half and keeps Declared.
 //
-// The reconnect is what makes this test the pin it has to be. mtec's own
-// test drove only a process restart, which forgets the memo for free, and
-// that is precisely why the gap survived a release there.
+// The reconnect is what makes this test the pin it has to be: a process restart
+// forgets the memo for free and would hide the gap.
 //
 // Mutation check, each run five times and caught five times: removing
 // c.deps.HARuntime.Reset() from PublishOnline, which restores exactly the

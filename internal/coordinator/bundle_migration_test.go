@@ -31,14 +31,12 @@ import (
 // the exact bytes that reach the broker, keyed by the topic they are retained
 // on.
 //
-// The per-entity pins beside it store an assembled view — a component body
-// plus the document's device and origin blocks — because that is the shape
-// that can be compared across the form change. This one stores the document
-// itself, because that is what a broker holds and what Home Assistant parses,
-// and because the assembled view cannot see the two mistakes the document
-// form makes possible: a component landing in the wrong device's document,
-// and a document whose `components` map is empty, which is Home Assistant's
-// instruction to delete every entity of that device.
+// The per-entity pins beside it store an assembled view — a component body plus
+// the document's device and origin blocks — because that is the shape that can
+// be compared across the form change. This one stores the document itself,
+// because that is what a broker holds and what Home Assistant parses, and
+// because the assembled view cannot see a component that landed in the wrong
+// device's document.
 //
 // Refresh with:
 //
@@ -299,20 +297,16 @@ func mustCanonicalValue(v any) string {
 	return string(raw)
 }
 
-// TestTheIdentityHazardsSurviveTheMove checks the four slug divergences the
-// measurement singled out, and in particular that the two *pinned defects*
-// are still there.
+// TestTheIdentityHazardsSurviveTheMove checks the four inputs on which this
+// bridge's slug and the library's topic.Slug differ, and in particular that the
+// two *pinned defects* are still there: a move that changed one of these seeds
+// would have changed an identity.
 //
-// A defect that disappears inside a migration step is not a win, it is a lost
-// measurement: the bundle form cannot be credited with a fix nobody applied,
-// and if it changed one of these seeds it changed identity, which is the one
-// thing this release promises it did not.
-//
-//   - F8: packs "AB-12" and "AB_12" keep two distinct unique_ids and ONE
+//   - Packs "AB-12" and "AB_12" keep two distinct unique_ids and ONE
 //     shared default_entity_id, because slugify folds both separators. Home
 //     Assistant resolves the collision by suffixing, silently. The library's
-//     topic.Slug preserves the hyphen and would fix it — which is exactly why
-//     this release does not adopt it.
+//     topic.Slug preserves the hyphen and would keep the two apart, and would
+//     rename the entities of every new install.
 //   - The "é" of "Café Nord" is still dropped rather than transliterated to
 //     "e", so the seed reads "caf_nord".
 //
@@ -334,20 +328,19 @@ func TestTheIdentityHazardsSurviveTheMove(t *testing.T) {
 	}
 	compareGolden(t, goldenIdentityPath, got)
 
-	// F8, asserted rather than only pinned: the two pack entities must still
-	// carry one entity-id seed between them.
+	// The two pack entities must still carry one entity-id seed between them.
 	const (
 		hyphen     = "pack-serial-hyphen-vs-underscore/zendure2mqtt_SF2400AC0012345_pack_AB-12_soc_level"
 		underscore = "pack-serial-hyphen-vs-underscore/zendure2mqtt_SF2400AC0012345_pack_AB_12_soc_level"
 	)
 	a, b := got[hyphen], got[underscore]
 	if a.Topic == "" || b.Topic == "" {
-		t.Fatalf("the F8 collision rows are gone: %q and %q", a.Topic, b.Topic)
+		t.Fatalf("the collision rows are gone: %q and %q", a.Topic, b.Topic)
 	}
 	idA, _ := a.Payload["default_entity_id"].(string)
 	idB, _ := b.Payload["default_entity_id"].(string)
 	if idA != idB {
-		t.Errorf("F8 disappeared: the two packs now seed %q and %q. That is a fix nobody applied in this release — report it rather than refreshing the pin.",
+		t.Errorf("the collision disappeared: the two packs now seed %q and %q. That is a fix nobody applied in this release — report it rather than refreshing the pin.",
 			idA, idB)
 	}
 	// The two devices are still distinct, which is what makes the collision a
@@ -498,9 +491,8 @@ func TestSupersededTopicsMatchTheFrozenFleet(t *testing.T) {
 		got = append(got, publisher.SupersededTopics(discoveryPrefix, bundle,
 			publisher.LegacyTopicByUniqueID)...)
 
-		// The forms the measurement ruled out, re-checked here rather than
-		// trusted: either of them in place of the stated one retracts 0 of
-		// this fleet's 29 configs.
+		// The two other forms the library knows: either of them in place of the
+		// stated one retracts 0 of this fleet's 29 configs.
 		for name, form := range map[string]publisher.LegacyTopicFunc{
 			"LegacyTopicByObjectID": publisher.LegacyTopicByObjectID,
 			"LegacyTopicWithNodeID": publisher.LegacyTopicWithNodeID,
@@ -643,16 +635,14 @@ func documentsOnTheWire(pub *failingClient) map[string]bool {
 	return out
 }
 
-// TestNodeIDIsStableDistinctAndUnfolded pins the one free decision this step
-// had to make.
+// TestNodeIDIsStableDistinctAndUnfolded pins the choice of the node id.
 //
-// The node id is a topic segment this fleet has never had — the per-entity
-// configs it replaces carry no node-id level at all — so there is no
-// installed spelling to preserve, and Home Assistant keys its *device*
-// registry on `identifiers` rather than on the node id, so the choice is
-// free. It is still load-bearing: a re-keying later would leave the old
-// document retained on the broker, announcing the same device from a second
-// topic, so it is picked once and frozen with the rest of the identity.
+// The per-entity configs of the releases before 0.8.0 carry no node-id level at
+// all, so there was no installed spelling to preserve, and Home Assistant keys
+// its *device* registry on `identifiers` rather than on the node id. It is
+// still load-bearing: a re-keying later would leave the old document retained
+// on the broker, announcing the same device from a second topic, so it is
+// frozen with the rest of the identity.
 //
 // The choice is the device identifier verbatim. The three properties that
 // makes it right are asserted below; the fourth reason is that it is the
@@ -704,8 +694,8 @@ func TestNodeIDIsStableDistinctAndUnfolded(t *testing.T) {
 	}
 }
 
-// TestEveryDocumentAndRetractionIsAtMostOnce extends the QoS pin to the two
-// wire acts this step added.
+// TestEveryDocumentAndRetractionIsAtMostOnce extends the QoS pin to the
+// retractions and the device documents.
 //
 // The state plane's pin reads the level off the transport call because no
 // golden file can see it. The same is true of a retraction and of a device
@@ -745,12 +735,10 @@ func TestEveryDocumentAndRetractionIsAtMostOnce(t *testing.T) {
 	}
 }
 
-// TestEveryRenderedDocumentValidates keeps the hard constraint PR #41
-// established: discovery.Validate accepts every payload this bridge
-// publishes, and both documents. This bridge had never validated its own
-// output before that PR, and Home Assistant's discovery schemas are
-// extra=REMOVE_EXTRA — a key it does not declare vanishes on arrival with no
-// error on the wire and no line in any log.
+// TestEveryRenderedDocumentValidates: discovery.Validate accepts every payload
+// this bridge publishes, and both documents. Home Assistant's discovery schemas
+// are extra=REMOVE_EXTRA — a key it does not declare vanishes on arrival with
+// no error on the wire and no line in any log.
 func TestEveryRenderedDocumentValidates(t *testing.T) {
 	r := testRenderer("en")
 
@@ -823,11 +811,9 @@ func TestASubDeviceGetsItsOwnDocument(t *testing.T) {
 	}
 }
 
-// TestBundleIsNotPublishedForAnOwnerWithoutEntities guards the one payload
-// this bridge must never write. An empty `components` map is not "a device
-// with no entities" to Home Assistant, it is the instruction to remove every
-// entity of that device — and the harender renderer answers nil rather than
-// an empty document so the mistake is not reachable from the publish path.
+// TestBundleIsNotPublishedForAnOwnerWithoutEntities: the harender renderer
+// answers nil for an owner that mints no entity, rather than a document with an
+// empty `components` map.
 func TestBundleIsNotPublishedForAnOwnerWithoutEntities(t *testing.T) {
 	r := testRenderer("en")
 	dev := goldenUnit()
@@ -840,8 +826,8 @@ func TestBundleIsNotPublishedForAnOwnerWithoutEntities(t *testing.T) {
 	}
 }
 
-// compile-time reminders that the two collaborators this step introduced are
-// the library's own types and not shapes this repository restates.
+// compile-time reminders that the two collaborators are the library's own types
+// and not shapes this repository restates.
 var (
 	_ hass.BundleWriter   = (*publisher.Runtime)(nil)
 	_ hass.BundleRenderer = harender.Renderer{}

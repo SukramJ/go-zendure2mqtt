@@ -24,11 +24,10 @@ import (
 // The discovery documents paired with the bytes they read.
 //
 // Every other pin in this package looks at one side: the documents byte for
-// byte, or the state topics. Nothing asked what Home Assistant makes of the
-// one when it reads the other, which is how 0.10.0 shipped a select that
-// showed a code outside its map as the last valid option (finding 2 of the
-// 0.10.0 review) and sensors that kept their old state, with a template
-// error, whenever an item was cleared.
+// byte, or the state topics. This one looks at what Home Assistant makes of the
+// one when it reads the other: 0.10.0 had a select that showed a code outside
+// its map as the last valid option, and sensors that kept their old state, with
+// a template error, whenever an item was cleared.
 //
 // This test runs the production publish path — process.Resolve over the
 // shipped zendure.yaml, the virtual switches, hass.Discovery and the state

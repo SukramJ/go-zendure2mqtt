@@ -6,9 +6,10 @@ MQTT-Broker, mit optionaler Home-Assistant-Auto-Discovery. Zwillingsprojekt zu
 und [`go-mtec2mqtt`](https://github.com/SukramJ/go-mtec2mqtt) (Local-Blueprint);
 es übernimmt deren Projekt-Setup.
 
-**Stand:** M0–M4 umgesetzt und gegen ein echtes SolarFlow 2400 AC verifiziert —
-lokaler + Cloud-Transport, HA-Discovery (Sub-Devices + i18n), virtuelle Switches,
-Re-Read nach Write, Diagnose-Web-UI, mDNS-Browser und HA-Add-on.
+**Stand:** gegen ein echtes SolarFlow 2400 AC geprüft — lokaler +
+Cloud-Transport, HA-Discovery (Sub-Devices + i18n), virtuelle Switches,
+Re-Read nach Write, Diagnose-Web-UI und HA-Add-on. Der mDNS-Browser ist
+gebaut; das geprüfte Gerät meldet sich darüber nicht.
 
 ## 1. Kernidee
 
@@ -43,23 +44,28 @@ Daraus folgt ein gemeinsames Geräte-/Property-Modell plus ein
 
 ```
 cmd/zendure2mqtt        Daemon (Wiring: config→backend→coordinator→mqtt)
-cmd/zendure2mqtt-util   Diagnose-CLI (report, set, cloud-login, catalog-check)
+cmd/zendure2mqtt-util   Diagnose-CLI (discover, report, resolve, set, cloud-login, catalog-check)
 internal/
   config                YAML + ENV (ZENDURE_*) + XDG + Validate
   zendure/model         Report/WriteRequest (gemeinsames Datenmodell)
   zendure/local         HTTP-Client + Poll-Backend (GET report / POST write)
-  zendure/cloud         Token-Decode + Signatur-Login; Cloud-MQTT-Stream (M3)
+  zendure/cloud         Token-Decode + Signatur-Login; Cloud-MQTT-Stream
   source                Source/Controller/Backend-Interfaces
   catalog               zendure.yaml: property → topic/group/platform/unit/scale/…
   process               Resolve: Skalierung, value_map, packData → Points; Topic-Helfer
   coordinator           Report→publish ; set→Write + sofortiges Re-Read ; HA-Discovery
-  hass                  HA Auto-Discovery (sensor/number/select/switch, Sub-Devices)
+  hass                  HA Auto-Discovery: Publizieren, Zurückziehen, Eigentum an Configs
+  harender              Geräte-Dokumente und Topic-Layout (auf go-hamqtt)
+  virtual               virtuelle Lade-/Entlade-Switches
+  evcc                  evcc-Profil (Messwerte, Batteriemodus)
+  diag                  Diagnoseberichte: Codes, Klassifikation, Ablage
   discovery             dependency-freier mDNS-Browser (_zendure._tcp)
   state                 thread-safer Snapshot-Cache (nur bei aktivem Web-UI)
-  web                   optionale Web-UI (embedded SPA wie mtec/keba, SSE, Steuerung)
-  mqtt                  eigener MQTT-Client (protocol-Codec + Lifecycle, TLS-fähig)
+  web                   Adapter zur Web-UI von go-bridgeui (SSE, Steuerung)
   version               Build-Metadaten (LDFLAGS)
 ```
+
+Der MQTT-Client ist das Modul `sukramj.dev/go-mqtt` (Codec + Lifecycle, TLS-fähig).
 
 ## 3. MQTT-Topic-Schema (Ausgabe)
 
@@ -138,14 +144,14 @@ Alles deklarativ in [`zendure.yaml`](../zendure.yaml).
   (`options` + `value_template`/`command_template` mappen Token ↔ Label). Der
   `set`-Rückweg nimmt den Token (Groß-/Kleinschreibung egal), beide Labels oder
   den Rohcode. Nur Labels werden lokalisiert, nie Topics/IDs/Codes/Werte.
-- **HA-Caveat:** Home Assistant verschiebt bereits registrierte Entitäten nicht
-  auf ein anderes Gerät und benennt `entity_id`s nicht um. Schema-Änderungen
-  erfordern ein einmaliges Zurücksetzen: retained `homeassistant/.../config`
-  leeren, dann neu publizieren.
+- **HA-Caveat:** Home Assistant benennt die `entity_id` einer bereits
+  registrierten Entität nicht um; ein geänderter `default_entity_id` wirkt nur
+  für neue Entitäten. Ein geänderter Device-Block hängt die Entität dagegen an
+  das andere Gerät um (`mqtt/entity.py`, `device_info_discovery_update`).
 - **Discovery-Format:** Geräte-basiert, ein retained Dokument je HA-Gerät unter
   `homeassistant/device/<node_id>/config` (node id = Device-Identifier). Es hat
   die 29 Einzel-Configs unter `homeassistant/<platform>/<unique_id>/config`
-  ersetzt (ADR 0070 Phase 5, Schritt 5); `unique_id` und `default_entity_id`
+  ersetzt (0.8.0, openccu-loom ADR 0070); `unique_id` und `default_entity_id`
   sind unverändert, deshalb bleiben Historie, Namen und Automationen erhalten.
   **Reihenfolge ist zwingend:** erst die alten Configs zurückziehen, dann das
   Dokument publizieren — Home Assistant verweigert sonst das Dokument und
@@ -162,13 +168,13 @@ Alles deklarativ in [`zendure.yaml`](../zendure.yaml).
 3. **Response:** `mqtt{clientId,url,username,password}` +
    `deviceList[]{deviceKey, snNumber, productKey, productModel}`.
 4. **Cloud-MQTT (implementiert):** MQTT/TLS-Verbindung zu `url` (z. B.
-   `mqtteu.zen-iot.com:8883`), subscribe `iot/{productKey}/{deviceId}/#`,
-   eingehend `…/properties/report` → gleiches Datenmodell wie lokal. Steuerung
+   `mqtteu.zen-iot.com:8883`), subscribe `iot/{productKey}/{deviceId}/#`
+   und `/{productKey}/{deviceId}/#`, eingehend `…/properties/report` → gleiches Datenmodell wie lokal. Steuerung
    via publish `iot/{productKey}/{deviceId}/properties/write` mit
    `{deviceId, messageId, timestamp, properties}`.
 
 Login **und** Cloud-MQTT-Stream sind in `internal/zendure/cloud` real
-implementiert (wiederverwendet den eigenen MQTT-Client + Lifecycle; Login
+implementiert (auf dem Client von go-mqtt, mit eigener Reconnect-Schleife; Login
 testbar via `zendure2mqtt-util cloud-login`).
 
 **TLS-Hinweis:** Der Zendure-Cloud-Broker präsentiert ein **nicht
@@ -179,43 +185,18 @@ Verbindung bleibt TLS-verschlüsselt, nur unverifiziert; opt-in strikt via
 
 **Reconnect-Härtung:** Das Cloud-Backend fährt eine eigene, **ereignisgetriebene
 stabilitätsbewusste** Reconnect-Schleife (statt der generischen Lifecycle):
-neuer `TCPClient.ConnectionLost()`-Channel signalisiert Drops sofort; ein
+der Channel `TCPClient.ConnectionLost()` signalisiert Drops sofort; ein
 gelegentlicher Drop wird in ~1 s aufgefangen, dauerhaftes Flapping per
 Exponential-Backoff gedrosselt (1→2→…→30 s), Reset nach einer stabilen Session
-(≥60 s). **Bestätigt:** der Zendure-Broker trennt diesen clientId **persistent
-alle ~1 s** (Single-Session-Politik) → im Cloud-Modus kommt Telemetrie nur
+(≥60 s). **Beobachtet:** der Zendure-Broker trennt diesen clientId **etwa jede
+Sekunde** (Ursache nicht geprüft) → im Cloud-Modus kommt Telemetrie nur
 tröpfchenweise; **für dieses Gerät ist der lokale Modus der empfohlene Weg.**
 
-## 6. Roadmap
-
-- **M0 — Gerüst:** ✓ Projekt-Setup, eigener MQTT-Client, gemeinsames Modell,
-  lokales HTTP-Poll-Backend + Write, Katalog, Process, HA-Discovery,
-  Coordinator, util-CLI, Tests, CI/Makefile/Dockerfile.
-- **M1 — Lokal end-to-end:** ✓ gegen echten SolarFlow 2400 AC verifiziert
-  (State-Publish, HA-Discovery inkl. Sub-Devices + i18n + korrekte Skalierung,
-  Graceful-Offline). Schreibpfad (`/set`) implementiert, am Gerät noch nicht
-  final getestet.
-- **M2 — Komfort:** virtuelle Lade/Entlade-Switches ✓ (`internal/virtual`);
-  mDNS-**Browser** + `discover`-CLI gebaut ✓ (noch nicht ins Backend als
-  Auto-Discovery verdrahtet; dieses Gerät annonciert ohnehin kein mDNS);
-  Diagnose-Web-UI ✓ (`internal/web` + `internal/state`, read-only embedded SPA).
-  Offen ggf.: Live-Push (SSE) statt 5-s-Polling im UI, Schreibzugriff im UI.
-- **M3 — Cloud:** ✓ TLS-Cloud-MQTT-Source/Controller; `CONNECTION: cloud` gegen
-  echte Zendure-Cloud verifiziert (TLS-Connect, Subscribe, Telemetrie) inkl.
-  gehärtetem, ereignisgetriebenem Reconnect mit stabilitätsbewusstem Backoff.
-  Begrenzung: Zendure-Cloud trennt diesen clientId ~alle 1 s → lokal bevorzugt.
-- **M4 — Release:** ✓ HA-Add-on (`addon/config.yaml` Options-Schema,
-  `build.yaml`, `Dockerfile`, `DOCS.md`/`README.md`), Root-`repository.yaml`,
-  `script/run.sh` (Options → `ZENDURE_*` + generierte `LOCAL_DEVICES`-Datei),
-  Release-/Docker-/Add-on-CI. Offen: ersten Release-Tag schneiden (Multi-Arch-
-  Image-Build läuft in CI auf Tag; lokal mangels Docker nicht gebaut),
-  optional Add-on-Branding (`icon.png`/`logo.png`).
-
-## 6.1 Sofortiges Re-Read nach Write
+## 6. Sofortiges Re-Read nach Write
 
 Ein erfolgreicher `/set` (Katalog-Property oder virtueller Switch) löst nach
 `reReadDelay` (≈750 ms, damit das Gerät den Write übernimmt) ein One-Shot-`Read`
-+ Republish aus — HA spiegelt die Änderung sub-Sekunde statt erst beim nächsten
++ Republish aus — HA spiegelt die Änderung nach rund einer Sekunde statt erst beim nächsten
 Poll. Dafür hat `source.Source` eine `Read(ctx, dev)`-Methode: lokal ein
 HTTP-`GET /properties/report`, Cloud (push-basiert) liefert `ErrNotImplemented`
 und fällt auf Stream/Poll zurück. Best-effort: ein transienter Lesefehler wird
@@ -226,5 +207,7 @@ geloggt und vom periodischen Poll aufgefangen.
 - Der lokale Report kommt komplett pro GET → **eine** Poll-Kadenz (`REFRESH`);
   Gruppierung erfolgt rein über den Katalog.
 - Cloud-Broker-Host kommt dynamisch aus der Login-Response (nicht hartkodiert).
-- `HAKEY` / `clientid: zenHa` / `/api/ha/deviceList` stammen aus dem
-  Home-Assistant-Integrationspfad der Zendure-App (siehe `../Zendure-HA`).
+- `HAKEY` / `clientid: zenHa` / `/api/ha/deviceList` stammen aus der
+  Home-Assistant-Integration
+  [`Zendure/zendure-ha`](https://github.com/Zendure/zendure-ha)
+  ([THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)).

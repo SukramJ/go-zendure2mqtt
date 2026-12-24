@@ -140,20 +140,17 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	//
 	// Built before the MQTT client, because the Last Will is part of CONNECT
 	// and the will is this runtime's statement: Will() returns
-	// `<name>/connected` with 0, the topic AnnounceOnline and
-	// AnnounceOffline write and every entity's availability list reads, so
-	// the bridge structurally cannot configure a will no published entity
-	// references — the measured defect of two sibling bridges, where a hard
-	// crash writes "offline" where nothing reads it and every entity stays
-	// available forever. The client it publishes through does not exist yet,
-	// so the transport is wired in below, before anything connects.
+	// `<name>/connected` with 0, the topic AnnounceOnline and AnnounceOffline
+	// write and every entity's availability list reads. With a will no
+	// published entity references, a hard crash would write where nothing reads
+	// it and every entity would stay available, showing its last value. The
+	// client it publishes through does not exist yet, so the transport is wired
+	// in below, before anything connects.
 	//
 	// Every field of its config — the discovery prefix, this bridge's topic
-	// layout, QoS 0, and the per-entity topic form the migration retracts —
-	// is stated once, in coordinator.HARuntimeConfig, and the
-	// coordinator's constructor refuses a runtime that was not built from it.
-	// It used to be spelled here and again in the test fixtures, with nothing
-	// comparing the two; see that function for what the divergence cost.
+	// layout, QoS 0, and the per-entity topic form the migration retracts — is
+	// stated once, in coordinator.HARuntimeConfig, and the coordinator's
+	// constructor refuses a runtime that was not built from it.
 	haLink := &deferredTransport{}
 	haRuntime := publisher.New(haLink, coordinator.HARuntimeConfig(cfg, logger))
 	will, err := haRuntime.Will()
@@ -208,8 +205,7 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	//
 	// Both QoS fields, the payload encoding and the command-collision filter
 	// are stated once, in coordinator.HAStateConfig; see it for why each is a
-	// statement and not a default. As with the runtime above, this used to be
-	// spelled here and again in the test fixture with nothing comparing them.
+	// statement and not a default.
 	statePlane := publisher.NewStatePublisher(hagomqtt.Split(breaker, mqttClient),
 		coordinator.HAStateConfig(cfg.MQTTTopic, logger))
 

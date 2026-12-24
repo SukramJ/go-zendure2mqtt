@@ -8,4 +8,11 @@ go.sum	-	written by the go command
 script/headercheck/*.tsv	-	a list a check reads
 .gitignore	-	a list of patterns
 .claude/	-	configuration of a tool
-*.png	-	an image, made for this project
+addon/*.png	-	the Zendure brand logo, from home-assistant/brands (THIRD-PARTY-NOTICES.md)
+licenses/	-	the licence texts of others, verbatim
+internal/coordinator/testdata/discovery_*.json	-	written by the golden tests (-update-discovery-golden)
+internal/coordinator/testdata/state_topics.json	-	written by the golden tests (-update-discovery-golden)
+internal/coordinator/testdata/frozen_v0.9.0_*.json	-	the documents of release 0.9.0, a copy of its pins; no flag rewrites them
+internal/coordinator/testdata/legacy_*.json	-	the per-entity configs of the releases before 0.8.0, captured from their code; no flag rewrites them
+internal/process/testdata/fuzz/	-	seeds of this project's fuzz targets, in the go command's corpus format
+internal/web/i18n/*.json	-	JSON has no comments; the labels are written for this project

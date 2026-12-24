@@ -10,8 +10,7 @@ with **Home Assistant** auto-discovery — locally over the device's on-board HT
 shares their setup (custom MQTT client, declarative catalog, distroless image, HA add-on).
 Two binaries: `zendure2mqtt` (daemon) and `zendure2mqtt-util` (diagnostics CLI).
 
-`docs/konzept.md` is the design doc and milestone plan. **State: M0–M4 complete** and
-verified against a real SolarFlow 2400 AC — local + cloud transports, HA discovery with
+`docs/konzept.md` is the design doc. Verified against a real SolarFlow 2400 AC: local + cloud transports, HA discovery with
 battery sub-devices and i18n, virtual switches, a diagnostic web UI, an mDNS browser, and
 a Home Assistant add-on.
 
@@ -20,7 +19,7 @@ a Home Assistant add-on.
 ```bash
 make build            # both binaries → bin/ (ldflags inject version/commit/date)
 make test             # full suite with -race
-make check            # pre-commit gate: vet + fmt-check + lint + test
+make check            # pre-commit gate: vet + fmt-check + lint + tidy-check + test
 make fmt              # gofumpt + goimports
 go build ./... && go test ./...   # quick local loop (no dev tooling needed)
 
@@ -31,7 +30,14 @@ go run ./cmd/zendure2mqtt-util cloud-login --token <app-token>
 go run ./cmd/zendure2mqtt-util discover
 ```
 
-Go ≥ 1.27, `CGO_ENABLED=0`. Minimal deps (`golang.org/x/sync`, `yaml.v3`) — keep it that way.
+Go ≥ 1.27, `CGO_ENABLED=0`. Minimal deps (`golang.org/x/sync`, `yaml.v3` and the family's
+own go-mqtt, go-hamqtt, go-ha-catalog, go-bridgeui) — keep it that way.
+
+Every Go file opens with `// SPDX-License-Identifier: MIT` and
+`// Copyright (C) 2026 The go-zendure2mqtt Authors.` A file with a portion of another
+project names it on the second line; the rules are in
+[docs/provenance.md](./docs/provenance.md), and `go test ./script/headercheck` checks them
+with the notices in THIRD-PARTY-NOTICES.md.
 
 ## Which model does which work
 
@@ -225,13 +231,13 @@ graceful shutdown (signal or maintenance restart, which cancels the same context
 publish `<name>/connected=0`, then stop with exit 0.
 
 ### Coordinator (`internal/coordinator/`)
-Subscribes `<root>/+/+/+/set`, then drives the backend via an `onReading` callback →
+Subscribes `<name>/set/+/+/+` (QoS 1), then drives the backend via an `onReading` callback →
 `publish()`: `process.Resolve(report, catalog, lang)` + synthetic `switchPoints` → update
 the optional `state.Store` → HA discovery (once per unique_id) → publish each point's state.
-Inbound `…/set`: `handleSwitchSet` (virtual switches) first, else `catalog.ByTopic` →
+Inbound `set`: the command router → `handleSet` → `applySet`: virtual switches first, else `catalog.ByTopic` →
 `decodeCommand` (select label → code in either language; numeric value un-scaled to raw) →
 `backend.Write`. Every successful write triggers `reReadSoon` (≈750 ms later: one-shot
-`Read` + republish) so HA reflects the change sub-second.
+`Read` + republish) so HA reflects the change without waiting for the next poll.
 
 ### Backends (`internal/zendure/`)
 - `model` — `Report`/`WriteRequest`, the shared data shape (`ParseReport`).
@@ -239,12 +245,12 @@ Inbound `…/set`: `handleSwitchSet` (virtual switches) first, else `catalog.ByT
   (`POST /properties/write`), a one-shot `Read`, and a poll `Backend` (a goroutine per device).
 - `cloud` — `DecodeToken` (base64 → `<api_url>.<appKey>`) + signed `Login`
   (`POST /api/ha/deviceList`, `sign = SHA1(HAKEY + sorted(params) + HAKEY)`), then a **TLS
-  MQTT stream**: subscribe `iot/{productKey}/{deviceId}/properties/report`, publish control
-  to `.../properties/write`. Its own **event-driven, stability-aware reconnect loop**
+  MQTT stream**: subscribe `iot/{productKey}/{deviceId}/#` and `/{productKey}/{deviceId}/#`,
+  read `…/properties/report`, publish control to `iot/…/properties/write`. Its own **event-driven, stability-aware reconnect loop**
   (`connectLoop` on `TCPClient.ConnectionLost()`): occasional drops recover in ~1 s, a
   flapping broker is throttled 1→2→…→30 s. `CLOUD_TLS_VERIFY` (default false) toggles strict
-  cert verification — the Zendure cloud cert is non-standard. **Caveat:** the cloud drops
-  this clientId every ~1 s (single-session), so cloud mode trickles telemetry; prefer local.
+  cert verification — the Zendure cloud cert is non-standard. **Caveat:** in the tests the
+  cloud ended the session every ~1 s (why is not verified), so cloud mode trickles telemetry; prefer local.
 
 ### Catalog & process (`zendure.yaml`, `internal/catalog`, `internal/process`)
 `Entry` maps a raw property → topic/group/platform/unit, with `offset`/`scale`
@@ -264,9 +270,9 @@ removed) is English/language-independent — `<platform>.<slug(deviceName)>_<eng
 the display `name` is localized (German when `LANGUAGE: de`), and select option labels too
 (`value_map_de`). Battery packs are split into their own sub-devices via `via_device`. Rich
 device registry: `serial_number`, `model_id` (= report `product`), `sw_version` (pack), and
-`configuration_url` (device IP). **HA does not move already-registered entities to a new
-device nor rename entity_ids** — a discovery-schema change needs a one-time reset (clear the
-retained `homeassistant/.../config` topics, then republish).
+`configuration_url` (device IP). **HA does not rename the entity_id of a registered
+entity**: a changed `default_entity_id` takes effect for new entities only. A changed device
+block does move an entity to the other device (`mqtt/entity.py`, `device_info_discovery_update`).
 
 Discovery is **device-based**: one retained document per HA device at
 `homeassistant/device/<node_id>/config`, node id = the device identifier
@@ -274,7 +280,7 @@ Discovery is **device-based**: one retained document per HA device at
 `origin` block and every entity as a component. Since 0.10.0 every entity reads
 `value_json.val` and is available while `<name>/connected` ≥ 2 and
 `<name>/status/<sn>/online` is true (`availability_mode: all`). It replaced 29 per-entity configs at the
-four-segment `homeassistant/<platform>/<unique_id>/config` in ADR 0070 phase 5 step 5, with
+four-segment `homeassistant/<platform>/<unique_id>/config` in 0.8.0 (openccu-loom ADR 0070), with
 `unique_id` and `default_entity_id` frozen. **The retraction of the old form comes first and
 the ordering is load-bearing**: HA refuses a document while a per-entity config for the same
 `unique_id` is retained, and says so with one `WARNING [mqtt.entity] Received a conflicting
@@ -291,7 +297,7 @@ discovery path as synthetic points; only the `/set` write is special-cased in th
 
 ### Web UI + state (`internal/web`, `internal/state`)
 Optional dashboard (`WEB_ENABLE`): the shared `github.com/SukramJ/go-bridgeui` module (server,
-API, hardening, vanilla SPA — the same in go-mtec2mqtt and go-keba2mqtt). `internal/web` is
+API, hardening, vanilla SPA — the same in the other go-*2mqtt bridges). `internal/web` is
 only the adapter: it presents the coordinator's `web.Backend` (`coordinator/web.go`, this
 bridge's `state` DTOs) as go-bridgeui's contract, names the layout (live · packs · evcc) and
 adds the labels in `internal/web/i18n/`. Writes go through `applySet` / `applyEVCCSet` — the

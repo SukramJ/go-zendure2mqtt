@@ -39,14 +39,15 @@ setup (pure Go, custom MQTT client, declarative catalog, distroless image).
   [docs/evcc.md](docs/evcc.md).
 - **Diagnostic web UI** — optional embedded dashboard (Home Assistant
   Ingress-friendly), the shared [go-bridgeui](https://github.com/SukramJ/go-bridgeui)
-  module that go-mtec2mqtt and go-keba2mqtt embed as well: health and
+  module that the other go-*2mqtt bridges embed as well: health and
   per-unit reachability, recent problems, live values, battery packs, the evcc
   profile, the configuration, and a control list that writes through the same
   path as an MQTT `set` (operating-mode and flash-relevant settings ask
   first). Live updates over Server-Sent Events.
 - **mDNS discovery** + a diagnostic CLI (`zendure2mqtt-util`).
 - **Home Assistant add-on** — installable from this repo (see [addon/](addon/)).
-- **Pure Go** — only `gopkg.in/yaml.v3` and `golang.org/x/sync`; `CGO_ENABLED=0`,
+- **Pure Go** — `gopkg.in/yaml.v3`, `golang.org/x/sync` and this family's own
+  modules (go-mqtt, go-hamqtt, go-ha-catalog, go-bridgeui); `CGO_ENABLED=0`,
   static distroless image.
 
 ## Quickstart
@@ -71,8 +72,9 @@ Settings → Add-ons → Add-on Store), then install **go-zendure2mqtt**. See [a
 | Telemetry | HTTP poll (`REFRESH`) | TLS MQTT stream |
 | Control | `POST /properties/write` | MQTT publish |
 
-> The Zendure cloud broker enforces a single session per credential and drops it
-> every ~1 s, so cloud mode only trickles telemetry — **local mode is the
+> In the tests against a SolarFlow 2400 AC the Zendure cloud broker ended the
+> session about every second (why is not verified), so cloud mode only
+> trickles telemetry — **local mode is the
 > recommended path.** The reconnect is hardened (event-driven, stability-aware
 > backoff). The cloud cert is non-standard, so `CLOUD_TLS_VERIFY` defaults off
 > (the connection stays TLS-encrypted).
@@ -135,8 +137,8 @@ Zendure cloud link has its own TLS setup (`CLOUD_TLS_VERIFY`).
 
 Since 0.10.0 the topics follow the
 [mqtt-smarthome 2.0](https://github.com/mqtt-smarthome/mqtt-smarthome/blob/master/SPEC.md)
-convention, `<name>/<function>/<item…>` (openccu-loom ADR 0083, shared by all
-six projects of this family). `<name>` is `MQTT_TOPIC`, `zendure` unless
+convention, `<name>/<function>/<item…>` (openccu-loom ADR 0083, shared by the
+projects of this family). `<name>` is `MQTT_TOPIC`, `zendure` unless
 configured.
 
 | Old (≤ 0.9.x) | New (0.10.0) |
@@ -343,10 +345,12 @@ stay in memory. In a container, mount a volume and set `ZENDURE_DATA_DIR`.
 ```bash
 go build ./...
 go test ./...
-make check            # vet + fmt-check + lint + test (needs dev tools, see `make setup`)
+make check            # vet + fmt-check + lint + tidy-check + test (needs dev tools, see `make setup`)
 ```
 
-See [docs/konzept.md](docs/konzept.md) for the architecture and design notes.
+See [docs/konzept.md](docs/konzept.md) for the architecture and design notes,
+and [docs/provenance.md](docs/provenance.md) for where the facts about the
+device and the files of this repository come from.
 
 Parts of go-zendure2mqtt are developed with agentic AI assistance, primarily
 [Claude Code](https://www.anthropic.com/claude-code). Incoming issues are
@@ -364,9 +368,9 @@ documentation of the local device control protocol (`properties/report` /
 `properties/write` and the device API used by the local backend).
 
 The [`Zendure/zendure-ha`](https://github.com/Zendure/zendure-ha) Home Assistant
-integration by **peteS-UK** (MIT licensed) was additionally used as a supporting
-reference, mainly for the cloud-side details — the signed `deviceList` login
-(`HAKEY`, the `SHA1` signature scheme) and the `zenHa` client id. Many thanks to
+integration by **peteS-UK** (MIT licensed) is the source of the cloud side —
+the signed `deviceList` login (the signing key, the `SHA1` signature scheme) and
+the `zenHa` client id. Many thanks to
 peteS-UK and the contributors of that project.
 
 The Home Assistant add-on icon (`addon/icon.png`) is the Zendure brand logo,
@@ -377,8 +381,5 @@ supported hardware and is not covered by this project's MIT license.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). This project follows the official Zendure
-[zenSDK](https://github.com/Zendure/zenSDK) protocol and additionally used
-[`Zendure/zendure-ha`](https://github.com/Zendure/zendure-ha) (MIT, Copyright (c)
-2024 peteS-UK) as a supporting reference; see [LICENSE](LICENSE) for the upstream
-attribution.
+MIT — see [LICENSE](LICENSE). What comes from another work is listed with its
+licence in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -37,12 +37,11 @@ var (
 	goldenStateTopicPath = filepath.Join("testdata", "state_topics.json")
 	goldenBundlePath     = filepath.Join("testdata", "discovery_bundles.json")
 
-	// The two frozen pins: the per-entity configs every release before ADR
-	// 0070 phase 5 step 5 published, captured from the production code on
-	// main before one byte moved. They are read-only — no -update flag
-	// touches them, deliberately — because they are the record of the
-	// installed base this migration has to re-address without re-keying.
-	// Regenerating them would be regenerating the question.
+	// The two frozen pins: the per-entity configs every release before 0.8.0
+	// published, captured from the production code before one byte moved. They
+	// are read-only — no -update flag touches them, deliberately — because they
+	// are the record of the installed base this migration has to re-address
+	// without re-keying. Regenerating them would be regenerating the question.
 	legacyConfigPath   = filepath.Join("testdata", "legacy_per_entity_configs.json")
 	legacyIdentityPath = filepath.Join("testdata", "legacy_identity_configs.json")
 
@@ -187,8 +186,7 @@ func goldenCatalog(t *testing.T) *catalog.Catalog {
 //
 // runCtx is handed an already-cancelled context so reconcileOrphans returns at
 // its first guard instead of subscribing and collecting for two seconds. The
-// sweep is a later step's concern (ADR 0070 phase 5, step 4) and pinning it
-// would need a broker, not a capture.
+// sweep has its own pins in runtime_test.go.
 func capturePublish(t *testing.T, dev source.Device, report *model.Report) map[string][]byte {
 	t.Helper()
 	captured, _ := capturePublishWire(t, dev, report)
@@ -196,14 +194,7 @@ func capturePublish(t *testing.T, dev source.Device, report *model.Report) map[s
 }
 
 // newStatePlane builds the state publisher the daemon builds, over the
-// capturing client: QoS 0 stated with publisher.QoSAtMostOnce, the raw
-// encoding, and this bridge's own command filter as the collision guard.
-//
-// It restates the composition root's configuration rather than importing it,
-// because cmd/zendure2mqtt is a main package and nothing can. What keeps the
-// two in step is TestEveryPublishIsAtMostOnce reading the level off the wire
-// rather than off the config: a daemon configured differently from this rig
-// would publish at a different QoS, which that pin fails on.
+// capturing client, through the same HAStateConfig the composition root calls.
 func newStatePlane(pub mqtt.Client, root string) *publisher.StatePublisher {
 	return publisher.NewStatePublisher(hagomqtt.Transport(pub), HAStateConfig(root, discardLogger()))
 }
@@ -211,9 +202,7 @@ func newStatePlane(pub mqtt.Client, root string) *publisher.StatePublisher {
 // newHARuntime builds the Home Assistant runtime the daemon builds, over the
 // capturing client — through the same HARuntimeConfig the composition root
 // calls, so the fixture cannot go on exercising a statement the daemon has
-// lost. That is not hypothetical: this fixture used to re-spell the whole
-// config, and deleting publisher.Config.LegacyEntityTopics from main.go was
-// caught by nothing in this suite.
+// lost.
 func newHARuntime(pub mqtt.Client, root string) *publisher.Runtime {
 	cfg := &config.Config{HASSBaseTopic: "homeassistant", MQTTTopic: root}
 	return publisher.New(hagomqtt.Transport(pub), HARuntimeConfig(cfg, discardLogger()))
@@ -282,7 +271,7 @@ func discoveryEntries(t *testing.T, captured map[string][]byte) map[string]golde
 	for topic, doc := range capturedDocuments(t, captured) {
 		components, ok := doc["components"].(map[string]any)
 		if !ok || len(components) == 0 {
-			t.Fatalf("%s: the document carries no components — Home Assistant reads that as 'remove every entity of this device'", topic)
+			t.Fatalf("%s: the document carries no components", topic)
 		}
 		for key, raw := range components {
 			comp, ok := raw.(map[string]any)
@@ -370,8 +359,7 @@ func goldenUnit() source.Device {
 //
 // softVersion is deliberately present in the pack. It has no catalog entry, so
 // it mints no entity — but it does become a raw "battery" point with a state
-// topic, and it is the only source of the pack device block's sw_version. Both
-// of those are pinned by nothing today.
+// topic, and it is the only source of the pack device block's sw_version.
 func goldenReport() *model.Report {
 	return &model.Report{
 		SN:      "SF2400AC0012345",
@@ -422,44 +410,22 @@ func goldenReport() *model.Report {
 // the 27 entries of the shipped zendure.yaml plus the two switches minted in
 // internal/virtual.
 //
-// It exists because of what this repository did not have. Before this test
-// there was no testdata directory anywhere in the tree and no golden file of
-// any kind; the whole guard against a changed discovery payload was four
-// asserted keys on one sensor plus three topic strings, and the tests built
-// their Discovery with root "zendure" while the shipped default is
-// "zendure2mqtt" — so the one pinned unique_id literal had the shape of no
-// string any deployment ever publishes. It pinned the formula, not the output.
-//
-// That is not survivable for the work this is a prerequisite of (ADR 0070
-// phase 5: moving this bridge onto the shared go-hamqtt discovery model).
-// Home Assistant's MQTT discovery schemas are extra=REMOVE_EXTRA: an
-// undeclared key is dropped on arrival with no error on the wire and no log
-// line. And HA keys its entity registry on unique_id and its device registry
-// on identifiers, neither of which has a migration path. The reference
-// consumer migrated twelve discovery planes onto the same library, byte-pinned
-// every one of them first, and the pins caught four real defects that code
-// review had not — four planes that would have silently grown a stray
-// "platform" key among them.
-//
-// So this pins the whole payload, not a chosen set of keys. Everything on the
-// following list was pinned by nothing before: state_topic and command_topic
-// as they appear in a config (only the topic builder was covered, and
-// discovery calls it from a second site), the availability list,
-// device.identifiers, via_device,
-// model_id, serial_number, configuration_url, sw_version, device_class,
-// state_class, unit_of_measurement, min/max/step, options, payload_on and
-// payload_off — and 28 of the 29 entities.
+// Home Assistant's MQTT discovery schemas are extra=REMOVE_EXTRA: an undeclared
+// key is dropped on arrival with no error on the wire and no log line. And Home
+// Assistant keys its entity registry on unique_id and its device registry on
+// identifiers, neither of which has a migration path. So this pins the whole
+// payload, not a chosen set of keys.
 //
 // The inputs are real: the shipped zendure.yaml through catalog.LoadFile, a
 // raw report through process.Resolve, the virtual switches through
 // Coordinator.switchPoints, and hass.Discovery.Publish itself. Nothing here
 // re-implements a payload.
 //
-// Scope. This is one unit with one pack, which is what CI can reproduce. A
-// second pack adds seven entities and one sub-device and changes no shape, so
-// it is not pinned. The orphan sweep is not pinned (it needs a broker, and it
-// is step 4's concern). The German label set is not pinned; LANGUAGE=de
-// changes "name" and a select's "options" and nothing else about the shape.
+// Scope. This is one unit with one pack. A second pack adds seven entities and
+// one sub-device and changes no shape, so it is not pinned. The orphan sweep is
+// pinned in runtime_test.go. The German label set is not pinned; LANGUAGE=de
+// changes "name", a select's "options" and the templates that map token to
+// label.
 //
 // A diff here is a regression until someone shows otherwise. Refresh with:
 //
@@ -494,10 +460,9 @@ type identityCase struct {
 	report *model.Report
 }
 
-// identityCases are the four slug and identity divergences the phase-5
-// measurement singled out, none of which any test covered before: every device
-// name in every existing test is ASCII with no hyphen, and no test has ever
-// had two battery packs.
+// identityCases are four inputs with a slug or an identity of their own: a
+// device name with a non-ASCII letter or a hyphen, and two battery packs with
+// similar serials.
 //
 // They are chosen from the diff between this bridge's slugify and the shared
 // library's topic.Slug, not from intuition — the two disagree on "ü" (u vs
@@ -533,12 +498,11 @@ func identityCases() []identityCase {
 	// preserves it.
 	hyphen := identityCase{"hyphen-in-name", named("Haus-Nord"), oneSensor()}
 
-	// F8, and the only row here that is a live defect rather than a
-	// divergence: validPackSN admits both "-" and "_", slugify folds both to
-	// "_", so two packs whose serials differ only in that character produce
-	// two distinct unique_ids and ONE default_entity_id. Home Assistant
-	// resolves the collision by suffixing, silently. Both rows are pinned as
-	// they are published today.
+	// The only row here that is a defect rather than a divergence: validPackSN
+	// admits both "-" and "_", slugify folds both to "_", so two packs whose
+	// serials differ only in that character produce two distinct unique_ids and
+	// ONE default_entity_id. Home Assistant resolves the collision by
+	// suffixing, silently. Both rows are pinned as they are published today.
 	packCollision := identityCase{"pack-serial-hyphen-vs-underscore", goldenUnit(), &model.Report{
 		SN:         "SF2400AC0012345",
 		Product:    "solarFlow2400AC",
@@ -563,8 +527,7 @@ func identityCases() []identityCase {
 // 30, not 29: every resolved point gets a state topic, including the ones with
 // no catalog entry and therefore no entity. Here that is the pack's
 // softVersion, published raw under the battery group — which is documented
-// behaviour ("nothing is lost while the catalog is filled in") and was pinned
-// by nothing.
+// behaviour ("nothing is lost while the catalog is filled in").
 //
 // `<name>/connected` and the device's `online` item are not in the list: they
 // are published by PublishOnline/PublishOffline and the backend's

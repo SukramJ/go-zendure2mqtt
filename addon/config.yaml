@@ -10,7 +10,7 @@ version: "1.0.0"
 slug: go-zendure2mqtt
 description: >-
   Bridges Zendure devices (e.g. SolarFlow 2400 AC) to MQTT with Home Assistant
-  MQTT discovery and a read-only diagnostic web UI. Local (zenSDK HTTP) or
+  MQTT discovery and a diagnostic web UI. Local (zenSDK HTTP) or
   Zendure cloud transport.
 url: https://github.com/SukramJ/go-zendure2mqtt
 arch:
@@ -29,7 +29,7 @@ image: "ghcr.io/sukramj/go-zendure2mqtt-addon-{arch}"
 # inject its own init on top.
 init: false
 
-# Read-only diagnostic web UI surfaced as an HA panel via Ingress — no port
+# Diagnostic web UI surfaced as an HA panel via Ingress — no port
 # needs to be exposed.
 ingress: true
 ingress_port: 8080

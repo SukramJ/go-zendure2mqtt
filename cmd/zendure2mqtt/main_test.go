@@ -12,11 +12,10 @@ import (
 	"sukramj.dev/go-mqtt"
 )
 
-// failingPublisher always reports a lost connection so the breaker
-// counts every publish against its threshold. ErrConnectionLost, not
-// ErrNotConnected: since go-mqtt v1.9.0 (MQ-P1-api-100, decision 32) a
-// publish refused while the link is down is neutral to the breaker,
-// while one the connection drop cut off still counts.
+// failingPublisher always reports a lost connection so the breaker counts every
+// publish against its threshold. ErrConnectionLost, not ErrNotConnected: since
+// go-mqtt v1.9.0 a publish refused while the link is down is neutral to the
+// breaker, while one the connection drop cut off still counts.
 type failingPublisher struct{ calls int }
 
 func (p *failingPublisher) Publish(context.Context, string, []byte, mqtt.QoS, bool, ...mqtt.PublishOption) error {
@@ -55,9 +54,8 @@ func (s *recordingSubscriber) Unsubscribe(_ context.Context, filter string) erro
 // threshold is reached, publishes fail fast with ErrCircuitOpen and no
 // longer hit the underlying client.
 //
-// The session itself is now [mqtt.SplitClient] rather than a local
-// struct, so what this pins is the wiring in main.go — that the
-// breaker is on the publish half — not a type this repo owns.
+// The session is an [mqtt.SplitClient], so what this pins is the wiring in
+// main.go — that the breaker is on the publish half.
 func TestMQTTSessionPublishIsCircuitGated(t *testing.T) {
 	t.Parallel()
 
@@ -80,10 +78,10 @@ func TestMQTTSessionPublishIsCircuitGated(t *testing.T) {
 	}
 }
 
-// TestMQTTSessionRidesOutADisconnectedLink pins the other half of the
-// go-mqtt v1.9.0 classification (MQ-P1-api-100): publishes refused with
-// ErrNotConnected while the link is down do not open the circuit, so the
-// first publishes after a reconnect still reach the client.
+// TestMQTTSessionRidesOutADisconnectedLink pins the other half of go-mqtt
+// v1.9.0's classification: publishes refused with ErrNotConnected while the
+// link is down do not open the circuit, so the first publishes after a
+// reconnect still reach the client.
 func TestMQTTSessionRidesOutADisconnectedLink(t *testing.T) {
 	t.Parallel()
 
@@ -142,13 +140,12 @@ func TestMQTTSessionSubscribeBypassesBreaker(t *testing.T) {
 // bridge from configuring a will no published entity references. The runtime is therefore built first, over a transport
 // whose client arrives a few lines later.
 //
-// What is deliberately NOT covered here: that run() actually uses Will()'s
-// values rather than a literal of its own. run() is a composition root in a
-// main package — it dials a broker and blocks — and no test can construct it.
-// The guarantee is structural instead: there is no will-payload literal and
-// no status-topic literal in main.go, and the runtime's topic is pinned
-// against harender.Layout.Bridge in TestConnectedTopicIsOneString. Saying so is better than implying a
-// coverage this file does not have.
+// What is not covered here: that run() actually uses Will()'s values rather
+// than a literal of its own. run() is a composition root in a main package — it
+// dials a broker and blocks — and no test can construct it. There is no
+// will-payload literal and no status-topic literal in main.go, and the
+// runtime's topic is pinned against harender.Layout.Bridge in
+// TestConnectedTopicIsOneString.
 func TestDeferredTransportRefusesUseBeforeWiring(t *testing.T) {
 	t.Parallel()
 

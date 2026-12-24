@@ -47,10 +47,9 @@ func loadFuzzCatalog(tb testing.TB) *catalog.Catalog {
 // published identifiers: sanitizeSegment (every property name becomes a topic
 // level) and validPackSN (a battery serial becomes a topic level *and* an HA
 // sub-device). Both parse bytes this daemon did not author — a Zendure device
-// or the cloud relay chooses them — and both feed things with no migration
-// path once published: a `unique_id` is what Home Assistant keys its entity
-// registry on, and a malformed topic is a PUBLISH the broker rejects, which
-// counts against the output circuit breaker and can mute the whole bridge.
+// or the cloud relay chooses them — and both feed things with no migration path
+// once published: a `unique_id` is what Home Assistant keys its entity registry
+// on, and go-mqtt refuses a publish to a malformed topic.
 //
 // The oracle for topic safety is go-mqtt's own protocol.ValidateTopicName —
 // the same validation the publish path will apply at run time — rather than a
@@ -62,15 +61,11 @@ func loadFuzzCatalog(tb testing.TB) *catalog.Catalog {
 
 // maxFuzzTopicLen bounds the generated inputs for the end-to-end target.
 //
-// It is a deliberate carve-out, not a rule of the code under test. Nothing
-// bounds the length of a property name: validPackSN caps a serial at
-// maxPackSNLen (64), but sanitizeSegment passes a name of any length through,
-// so a device sending a property name longer than protocol.ValidateTopicName's
-// 65535-byte topic limit produces a topic the broker will reject — the exact
-// failure sanitizeSegment's doc comment says it exists to prevent. That is a
-// pre-existing defect, reported rather than fixed here, and the carve-out is
-// what keeps this target reporting on the parsing instead of re-reporting the
-// known length gap on every run.
+// It is a carve-out, not a rule of the code under test. Nothing bounds the
+// length of a property name: validPackSN caps a serial at maxPackSNLen (64),
+// but sanitizeSegment passes a name of any length through, so a property name
+// longer than protocol.ValidateTopicName's 65535-byte topic limit yields a
+// topic go-mqtt refuses. The bound keeps this target on the parsing.
 const maxFuzzTopicLen = 4096
 
 // FuzzSanitizeSegment asserts the post-conditions sanitizeSegment's doc

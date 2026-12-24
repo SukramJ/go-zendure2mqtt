@@ -312,8 +312,8 @@ func (b *Backend) connectLoop(ctx context.Context, client *mqtt.TCPClient) {
 	}
 }
 
-// subscribeAll (re)subscribes to every device's topic tree. Both the `iot/`
-// and bare-prefix forms are subscribed, matching the Zendure cloud.
+// subscribeAll (re)subscribes to every device's topic tree, in both forms
+// [Backend.handleMessage] reads: with the `iot/` prefix and without.
 func (b *Backend) subscribeAll(ctx context.Context) {
 	b.mu.RLock()
 	client := b.client

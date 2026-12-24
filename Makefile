@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 The go-zendure2mqtt Authors.
+#
 # go-zendure2mqtt — developer Makefile
 #
-# Tabs are required by GNU make. The whitespace rules below pin sane
-# shell behaviour so a failing recipe step actually aborts the target
+# Tabs are required by GNU make. The shell settings below pin sane
+# behaviour so a failing recipe step actually aborts the target
 # instead of silently moving on.
 
 SHELL := /usr/bin/env bash
@@ -46,7 +47,7 @@ RELEASE_TARGETS  ?= linux/amd64 linux/arm64 darwin/arm64
 # I packaging" answer. Override via `make release RELEASE_VERSION=...`
 # for ad-hoc dry runs.
 RELEASE_VERSION  ?= $(shell awk -F'"' '/^[[:space:]]*Version = /{print $$2; exit}' internal/version/version.go)
-RELEASE_PAYLOAD  := zendure.yaml config-template.yaml README.md LICENSE changelog.md
+RELEASE_PAYLOAD  := zendure.yaml config-template.yaml README.md LICENSE THIRD-PARTY-NOTICES.md licenses changelog.md
 
 .PHONY: help
 help: ## show this help
@@ -139,23 +140,14 @@ fuzz: ## run every Fuzz target in $(FUZZ_PKG) for FUZZTIME (default 5m; local/pe
 
 # Per-package coverage gate, deliberately per package rather than on a
 # merged total: a single total lets one well-tested package hide a package
-# nothing executes, which is the failure mode this tree actually has.
+# nothing executes.
 #
-# COVER_MIN is the floor for any package not listed in COVER_MIN_OVERRIDES.
-# 25 is chosen to be green on main today with margin, not aspirational — a
-# gate that arrives red is worse than no gate, because the next person
-# cannot tell their finding from the pre-existing ones. The floor clears
-# every tested package with room to spare; the thinnest is
-# internal/coordinator at 32.3%, and that margin is deliberate — the ADR
-# 0070 work is actively adding rendering paths in and around it.
+# COVER_MIN is the floor for any package not listed in COVER_MIN_OVERRIDES,
+# which hold a floor of their own; raising one is a matter of deleting its
+# line. Four packages have no test file at all (cmd/zendure2mqtt-util,
+# internal/source, internal/version, internal/zendure/model).
 #
-# COVER_MIN_OVERRIDES pins every package that is below the floor today at
-# (the floor of) its current number. That makes this a ratchet rather than a
-# threshold: those packages cannot get *worse*, and raising one is a matter
-# of deleting its line. Five of them have no test file at all
-# (cmd/zendure2mqtt-util, internal/source, internal/state, internal/version,
-# internal/zendure/model) — the pin records that as a known state instead of
-# letting a merged total paper over it.
+# script/ is left out: script/headercheck is a check that is all test code.
 COVER_MIN ?= 25
 COVER_MIN_OVERRIDES ?= \
 	cmd/zendure2mqtt=0 \
@@ -169,7 +161,7 @@ COVER_MIN_OVERRIDES ?= \
 .PHONY: cover-check
 cover-check: ## per-package coverage gate (COVER_MIN percent, default 25); NOT part of `check`
 	@status=0; \
-	for pkg in $$($(GO) list ./...); do \
+	for pkg in $$($(GO) list ./... | grep -v '/script/'); do \
 	  suffix=$${pkg#$(MODULE)/}; \
 	  min="$(COVER_MIN)"; \
 	  for ov in $(COVER_MIN_OVERRIDES); do \
@@ -238,16 +230,15 @@ tidy: ## sync go.mod / go.sum
 # Non-destructive by construction: go.mod/go.sum are stashed first and
 # restored on failure, so this is safe inside `make check` — a gate that
 # rewrote the tree as a side effect of reporting would be its own problem.
-# Drift matters here immediately: the ADR 0070 migration is a series of
-# go-hamqtt version bumps, and a bump is exactly what leaves a stale go.sum
-# line, an orphaned require, or an indirect that has become direct.
+# A version bump is exactly what leaves a stale go.sum line, an orphaned
+# require, or an indirect that has become direct.
 .PHONY: tidy-check
 tidy-check: ## verify go.mod/go.sum are tidy + module checksums verify (CI gate)
 	$(GO) mod verify
 	@tmp=$$(mktemp -d); 	cp go.mod go.sum "$$tmp/"; 	$(GO) mod tidy; 	if diff -q "$$tmp/go.mod" go.mod >/dev/null && diff -q "$$tmp/go.sum" go.sum >/dev/null; then 	  rm -rf "$$tmp"; echo "go.mod/go.sum are tidy"; 	else 	  echo "go.mod/go.sum are not tidy — run 'make tidy' and commit the result:"; 	  diff -u "$$tmp/go.mod" go.mod || true; 	  diff -u "$$tmp/go.sum" go.sum || true; 	  cp "$$tmp/go.mod" "$$tmp/go.sum" .; rm -rf "$$tmp"; 	  exit 1; 	fi
 
 .PHONY: check
-check: vet fmt-check lint tidy-check test ## the pre-commit / pre-push gate
+check: vet fmt-check lint tidy-check test ## the local gate (run it before you push)
 
 .PHONY: run
 run: build-daemon ## run the daemon against ./config.yaml
@@ -286,7 +277,7 @@ release: version-check ## stage cross-compiled release archives + notes into dis
 	    -o "$$stage/zendure2mqtt" ./cmd/zendure2mqtt; \
 	  GOOS=$$goos GOARCH=$$goarch $(GO) build -trimpath -ldflags="$$ldflags" \
 	    -o "$$stage/zendure2mqtt-util" ./cmd/zendure2mqtt-util; \
-	  cp $(RELEASE_PAYLOAD) "$$stage/"; \
+	  cp -R $(RELEASE_PAYLOAD) "$$stage/"; \
 	  ( cd $(DIST_DIR) && tar -czf "$$(basename $$stage).tar.gz" "$$(basename $$stage)" ); \
 	  rm -rf "$$stage"; \
 	done

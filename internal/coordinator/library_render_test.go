@@ -87,7 +87,7 @@ func renderLibrary(t *testing.T, dev source.Device, report *model.Report) map[st
 
 		// Origin is the zero value on purpose. Home Assistant requires an
 		// origin block on a device bundle and treats it as optional on a
-		// per-entity config, and this bridge publishes none today — so the
+		// per-entity config, and the old releases published none — so the
 		// per-entity comparison must not grow one. The bundle rendered by
 		// TestRenderedBundleValidates does carry one, which is where the
 		// additive key belongs.
@@ -125,10 +125,7 @@ func renderLibrary(t *testing.T, dev source.Device, report *model.Report) map[st
 //
 // It returns the differences instead of reporting them so the same comparison
 // can be used twice: once to assert equality, and once — in
-// TestLibraryRenderDiffCatchesMutations — to assert that it *notices*. An
-// adversarial review of this programme found five library tests that could
-// not fail; a comparison whose sensitivity is itself asserted is the cheapest
-// guard against being the sixth.
+// TestLibraryRenderDiffCatchesMutations — to assert that it *notices*.
 //
 // Missing, extra and changed rows are distinguished because they mean
 // different things on a Home Assistant registry: a missing row is an entity
@@ -179,10 +176,10 @@ func mustCanonical(body map[string]any) string {
 	return string(raw)
 }
 
-// identityKeys are the payload keys Home Assistant keys an entity, its
-// entity id and its device on — the ones openccu-loom ADR 0083 requires to
-// survive the 0.10.0 topic move unchanged, against ADR 0068's measurement
-// that Home Assistant has no migration for any of them.
+// identityKeys are the payload keys Home Assistant keys an entity, its entity
+// id and its device on — the ones openccu-loom ADR 0083 requires to survive the
+// 0.10.0 topic move unchanged, because Home Assistant has no migration for any
+// of them.
 var identityKeys = []string{"unique_id", "default_entity_id"}
 
 // identityKeysOfDevice are the device-block keys of the same kind.
@@ -215,9 +212,8 @@ func identityProjection(m map[string]goldenEntry) map[string]goldenEntry {
 }
 
 // legacyPins loads the frozen per-entity pin — the 29 retained configs every
-// release before ADR 0070 phase 5 step 5 published, captured from the
-// production code before one byte moved — split into the unit's rows and the
-// battery pack's.
+// release before 0.8.0 published, captured from the production code before one
+// byte moved — split into the unit's rows and the battery pack's.
 //
 // The tests below compare the library's per-entity rendering against *that*
 // pin rather than against the current one, and they must: the current pin is
@@ -245,15 +241,14 @@ func legacyAll(t *testing.T) map[string]goldenEntry {
 	return unit
 }
 
-// TestLibraryRenderReproducesThePinnedPayloads was the decisive experiment
-// of ADR 0070 phase 5: the shared go-hamqtt model, rendering this bridge's 29
-// entities, produced the exact payloads and the exact retained topics PR #39
-// pinned from the production code. 0.10.0 moved every topic in those payloads
-// on purpose (openccu-loom ADR 0083), so what is asserted against the frozen
-// pin now is the part that must not have moved: the retained per-entity
-// config topic (keyed on the unique_id, and what PublishBundle retracts),
-// the unique_id, the default_entity_id, and the device identifiers and
-// via_device — 29 of 29.
+// TestLibraryRenderReproducesThePinnedPayloads: 0.8.0 rendered this bridge's 29
+// entities through the shared go-hamqtt model with the exact payloads and the
+// exact retained topics it had published before. 0.10.0 moved every topic in
+// those payloads on purpose (openccu-loom ADR 0083), so what is asserted
+// against the frozen pin now is the part that must not have moved: the retained
+// per-entity config topic (keyed on the unique_id, and what PublishBundle
+// retracts), the unique_id, the default_entity_id, and the device identifiers
+// and via_device — 29 of 29.
 //
 // The pins are read, never written — this test has no -update flag and must
 // never acquire one, because a pin that the thing under test can rewrite is
@@ -288,10 +283,10 @@ func TestLibraryRenderReproducesThePinnedPayloads(t *testing.T) {
 	}
 }
 
-// TestLibraryRenderReproducesTheIdentityHazards is the same experiment over
-// the four inputs whose identity strings sit on a divergence between this
-// bridge's slugify and the shared library's topic.Slug — including the two
-// rows that are pinned *defects*.
+// TestLibraryRenderReproducesTheIdentityHazards is the same comparison over the
+// four inputs whose identity strings sit on a divergence between this bridge's
+// slugify and the shared library's topic.Slug — including the row that is a
+// pinned *defect*.
 //
 // This is the half of the proof that matters most, and it is the half a
 // reasonable person would have skipped. The 29 payloads above are ASCII with
@@ -304,17 +299,15 @@ func TestLibraryRenderReproducesThePinnedPayloads(t *testing.T) {
 //     as the defect the library's own slug documents ("Größe → gr_e").
 //   - "hyphen-in-name" ("Haus-Nord"): slugify folds "-" to "_", topic.Slug
 //     preserves it.
-//   - "pack-serial-hyphen-vs-underscore": F8. Packs "AB-12" and "AB_12" slug
+//   - "pack-serial-hyphen-vs-underscore": packs "AB-12" and "AB_12" slug
 //     to the same "ab_12", so two distinct unique_ids carry one identical
 //     default_entity_id and Home Assistant resolves the collision by
 //     suffixing, without saying so.
 //
 // Reproducing a defect is the requirement, not an accident of it. A pinned
-// defect is one whose later fix can be *seen*; if the parallel path quietly
-// did the right thing here, the eventual slug swap would show up as no diff
-// at all and nobody would learn which entities it renamed. That is why
-// internal/harender calls hass.EntityObjectID rather than restating the
-// formula: a copy can be fixed on one side while the pin stays green.
+// defect is one whose later fix can be *seen*, with the entities it renames.
+// That is why internal/harender calls hass.EntityObjectID rather than restating
+// the formula: a copy can be fixed on one side while the pin stays green.
 //
 // Each case carries the two virtual switches as well, which take their seed
 // from the same device name, so every divergence is proved on three platforms
@@ -375,12 +368,11 @@ func TestLibraryRenderReproducesTheStateTopics(t *testing.T) {
 // TestLibraryRenderReproducesTheCommandTopics does the same for the writable
 // points' command topics.
 //
-// They are pinned only inside the discovery payloads, so a layout that got
-// them wrong while getting state right would be caught above — but only for
-// the seven writable entities, and only as part of a whole-payload diff. This
-// states it directly, because a wrong command_topic is the failure mode of F3
-// generalised: an entity that accepts input in Home Assistant and silently
-// does nothing.
+// They are pinned only inside the discovery payloads, so a layout that got them
+// wrong while getting state right would be caught above — but only for the
+// writable entities, and only as part of a whole-payload diff. This states it
+// directly, because a wrong command_topic is an entity that accepts input in
+// Home Assistant and silently does nothing.
 func TestLibraryRenderReproducesTheCommandTopics(t *testing.T) {
 	layout := testRenderer("en").Layout()
 	dev := goldenUnit()
@@ -423,26 +415,21 @@ func TestLibraryRenderReproducesTheCommandTopics(t *testing.T) {
 //
 // # Why this is worth a test of its own
 //
-// Nothing uses it yet, and that is the point: it has to be right before step
-// 5 needs it, and step 5 is the one step of the migration whose failure is
-// silent. v0.26.0's SupersededTopics rendered exactly one shape,
-// <prefix>/<platform>/<node_id>/<object_id>/config — five segments. This
-// bridge's 29 configs have four and no node-id level at all, so that
-// SupersededTopics would have matched none of them and Runtime.PublishBundle
-// would have retracted nothing before publishing. Home Assistant then refuses
-// the bundle, entity by entity, because a per-entity config for the same
-// unique_id is still retained — and the entire evidence is one line:
+// The retraction is the part of the migration whose failure is silent. The
+// library's default form is <prefix>/<platform>/<node_id>/<object_id>/config —
+// five segments. This bridge's 29 configs have four and no node-id level at
+// all, so the default matches none of them and Runtime.PublishBundle would
+// retract nothing before publishing. Home Assistant then refuses the bundle,
+// entity by entity, because a per-entity config for the same unique_id is still
+// retained — and the entire evidence is one line:
 //
 //	WARNING [mqtt.entity] Received a conflicting MQTT discovery message
 //
-// The bundle publishes, the broker accepts it, the log is otherwise clean,
-// and the entities keep their old configs. The measurement called it "the
-// single highest-risk step in the whole migration and the one most likely to
-// be missed, because everything *looks* right."
+// The bundle publishes, the broker accepts it, the log is otherwise clean, and
+// the entities keep their old configs.
 //
-// So: Config.LegacyEntityTopics must be set to
-// publisher.LegacyTopicByUniqueID when step 5 wires the runtime up, and not
-// to LegacyTopicByObjectID and not left unset.
+// So [HARuntimeConfig] states publisher.LegacyTopicByUniqueID, and neither
+// LegacyTopicByObjectID nor nothing.
 func TestLegacyTopicFormIsKeyedOnUniqueID(t *testing.T) {
 	pinned := legacyAll(t)
 
@@ -476,9 +463,8 @@ func TestLegacyTopicFormIsKeyedOnUniqueID(t *testing.T) {
 		if publisher.LegacyTopicByObjectID(le) == want.Topic {
 			byObjectIDMatches++
 		}
-		// The five-segment default is what SupersededTopics rendered before
-		// v0.27.0, and it must not match — that is the whole reason the
-		// consumer has to state its form.
+		// The five-segment default must not match — that is the whole reason
+		// the consumer has to state its form.
 		if got := publisher.LegacyTopicWithNodeID(le); got == want.Topic {
 			t.Errorf("%s: the five-segment default matched the pinned topic %s; the premise of v0.27.0's LegacyTopicFunc no longer holds for this bridge",
 				ent.HAUniqueID(), got)
@@ -494,23 +480,18 @@ func TestLegacyTopicFormIsKeyedOnUniqueID(t *testing.T) {
 	}
 }
 
-// TestPinnedPayloadsPassTheLibraryValidator answers the second of the three
-// questions the measurement could not settle without running code: whether
-// discovery.Validate accepts a payload whose components carry the flat
-// availability_topic / payload_available / payload_not_available triple
-// instead of the `availability` list.
+// TestPinnedPayloadsPassTheLibraryValidator: discovery.ValidateBody accepts the
+// per-entity payloads the releases before 0.8.0 published, whose components
+// carry the flat availability_topic / payload_available / payload_not_available
+// triple instead of the `availability` list.
 //
-// It is asked of the *pinned* payloads — the ones production publishes today
-// — rather than only of the library's re-render, because those are the bytes
-// an installed base is running on. Home Assistant's MQTT discovery schemas
-// are extra=REMOVE_EXTRA: a key it does not declare vanishes on arrival with
-// no error on the wire and no line in any log. ValidateBody is the only way
-// to learn that from outside Home Assistant, and this bridge has never once
-// asked.
+// Home Assistant's MQTT discovery schemas are extra=REMOVE_EXTRA: a key it does
+// not declare vanishes on arrival with no error on the wire and no line in any
+// log. ValidateBody shows such a key without a Home Assistant.
 //
-// A failure here is a real finding and not a test to relax: it means either
-// this bridge publishes a key Home Assistant is silently dropping, or the
-// library's schema view is wrong for these four platforms. Report which.
+// A failure here means either that such a release published a key Home
+// Assistant silently drops, or that the library's schema view is wrong for
+// these four platforms.
 func TestPinnedPayloadsPassTheLibraryValidator(t *testing.T) {
 	for _, path := range []string{legacyConfigPath, legacyIdentityPath} {
 		var pins map[string]goldenEntry
@@ -525,16 +506,14 @@ func TestPinnedPayloadsPassTheLibraryValidator(t *testing.T) {
 		for _, k := range keys {
 			platform := platformOfTopic(t, pins[k].Topic)
 			if err := discovery.ValidateBody(platform, pins[k].Payload); err != nil {
-				t.Errorf("%s: %s: the payload this bridge publishes today does not validate: %v", path, k, err)
+				t.Errorf("%s: %s: the pinned payload does not validate: %v", path, k, err)
 			}
 		}
 	}
 }
 
-// TestLibraryRenderPassesTheLibraryValidator is the same check on the
-// library's output. It is not redundant with the test above: the two payloads
-// are asserted byte-equal elsewhere, so a divergence here would mean the
-// equality assertion is not comparing what it claims to.
+// TestLibraryRenderPassesTheLibraryValidator is the same check on what this
+// build renders for the per-entity form.
 func TestLibraryRenderPassesTheLibraryValidator(t *testing.T) {
 	for uid, e := range renderLibrary(t, goldenUnit(), goldenReport()) {
 		if err := discovery.ValidateBody(platformOfTopic(t, e.Topic), e.Payload); err != nil {
@@ -554,22 +533,14 @@ func platformOfTopic(t *testing.T, topic string) hacatalog.Platform {
 	return hacatalog.Platform(parts[1])
 }
 
-// TestRenderedBundleValidates renders the device bundle step 5 will eventually
-// publish and puts it through discovery.Validate — the whole-document
-// validator, which the per-component ValidateBody above is a part of.
+// TestRenderedBundleValidates renders the device documents and puts them
+// through discovery.Validate — the whole-document validator, which the
+// per-component ValidateBody above is a part of. The published bytes are pinned
+// by TestDeviceDocumentsArePinned.
 //
-// This is the first of the measurement's three unknowns: the rendered bundle
-// bytes. It is checked here and deliberately not pinned. Pinning it would
-// freeze a payload nothing publishes yet, and the two keys that are new in
-// the bundle form — `platform` per component and the `origin` block — are
-// exactly the ones step 5 has to introduce deliberately, with its own note.
-//
-// The origin block is the one key that cannot be preserved: Validate requires
-// origin.name on a device bundle where Home Assistant treats it as optional
-// on a per-entity config. It is additive and identity-neutral, and it closes
-// one of the five backlog items ADR 0070 counted against all six consumers.
-//
-// Still nothing publishes. Validate reads a *Bundle in memory.
+// The origin block is new in this form: Home Assistant requires it on a device
+// document, and Validate requires origin.name, where a per-entity config may
+// leave it out. It is additive and identity-neutral.
 func TestRenderedBundleValidates(t *testing.T) {
 	r := testRenderer("en")
 	ctx := r.Context()
@@ -648,11 +619,11 @@ func TestRenderedBundleValidates(t *testing.T) {
 // derived from the rendered bundles, is exactly the 29 pinned config topics —
 // no more and no fewer.
 //
-// The per-component check above proves LegacyTopicByUniqueID renders the
-// right string. This proves the library plumbs it: SupersededTopics takes the
-// form variadically, unions several and de-duplicates, and a consumer that
-// passes nothing keeps v0.26.0's five-segment default. Getting the argument
-// right and getting it *passed* are two failures with one silent symptom.
+// The per-component check above proves LegacyTopicByUniqueID renders the right
+// string. This proves the library plumbs it: SupersededTopics takes the form
+// variadically, unions several and de-duplicates, and a consumer that passes
+// nothing gets the five-segment default. Getting the argument right and getting
+// it *passed* are two failures with one silent symptom.
 //
 // "No more" matters as much as "no fewer". A retraction list wider than the
 // fleet clears a retained config belonging to another writer in a shared
@@ -705,13 +676,9 @@ func TestSupersededTopicsRetractsThePinnedConfigs(t *testing.T) {
 // TestLibraryRenderDiffCatchesMutations verifies that the comparison the
 // equality tests above rest on can actually fail.
 //
-// It exists because an adversarial review in this programme found five
-// library tests that could not: they asserted over an empty set, or compared
-// a value with itself, and passed for reasons unrelated to what they claimed.
-// A byte-equality assertion is especially prone to it — every one of its
-// moving parts (the pin loader, the canonical encoder, the key set) fails
-// *closed*, by finding nothing to compare, and an empty diff reads exactly
-// like a match.
+// A byte-equality assertion can pass for a reason of its own: every one of its
+// moving parts (the pin loader, the canonical encoder, the key set) fails by
+// finding nothing to compare, and an empty diff reads exactly like a match.
 //
 // So each row below perturbs the library's real output in one specific way,
 // and the full comparison must report it. The rows marked identity must also
@@ -801,9 +768,8 @@ func TestLibraryRenderDiffCatchesMutations(t *testing.T) {
 			m[probe] = e
 		},
 	}, {
-		// The stray `platform` key four of the reference consumer's twelve
-		// planes grew, and which its pins caught: legal inside a bundle,
-		// dropped in silence from a per-entity config.
+		// A stray `platform` key: legal inside a bundle, dropped in silence
+		// from a per-entity config.
 		name: "stray platform key",
 		mutate: func(m map[string]goldenEntry) {
 			e := m[probe]
@@ -905,12 +871,12 @@ func TestExportedIdentityHelpersAreTheProductionOnes(t *testing.T) {
 		"zendure_sf2400ac0012345_electric_level"; got != want {
 		t.Errorf("EntityObjectID = %q, want %q", got, want)
 	}
-	// F8, stated directly rather than only as two pinned rows: two pack
-	// serials differing by a character the slug folds produce one seed.
+	// Two pack serials differing by a character the slug folds produce one
+	// seed.
 	a := hass.EntityObjectID(hass.DeviceName(dev, "AB-12"), "soc_level")
 	b := hass.EntityObjectID(hass.DeviceName(dev, "AB_12"), "soc_level")
 	if a != b {
-		t.Errorf("F8 no longer reproduces: %q != %q — if the collision was fixed, the identity pin must be refreshed as the record of that fix", a, b)
+		t.Errorf("the collision no longer reproduces: %q != %q — if the collision was fixed, the identity pin must be refreshed as the record of that fix", a, b)
 	}
 	if got, want := hass.PackSoftVersion(goldenReport(), "AO4H2301X01"), "4109"; got != want {
 		t.Errorf("PackSoftVersion = %q, want %q", got, want)
@@ -918,7 +884,7 @@ func TestExportedIdentityHelpersAreTheProductionOnes(t *testing.T) {
 }
 
 // TestSlotBucketIsInertForThisBridge states, as an assertion rather than as a
-// comment, the one mutation the byte-equality proof provably cannot catch.
+// comment, a mutation the byte-equality proof cannot catch.
 //
 // model.Slot carries a Bucket, a closed enum of five paramset names
 // (unset/values/master/calculated/custom) that topic.Default renders as a
@@ -928,17 +894,11 @@ func TestExportedIdentityHelpersAreTheProductionOnes(t *testing.T) {
 // never reads the field.
 //
 // The consequence is that changing the bucket on every slot this bridge
-// constructs changes no published byte, which is exactly what the measurement
-// (§5.2) predicted: "the Bucket field is dead weight in every slot this bridge
-// constructs … the one place where the shared model still smells of the CCU".
-// That was measured here by mutation — of ten source perturbations tried
-// against the equality tests, this is the only one they did not notice, and
-// they did not notice it because there was nothing to notice.
+// constructs changes no published byte, so the equality tests cannot notice
+// such a change. This test states it.
 //
-// Stating it matters for two reasons. An unexplained blind spot in a proof is
-// indistinguishable from a hole in it, and the next person to reach for
-// topic.Default — for which Bucket is not inert — needs to find out here
-// rather than from a fleet of relocated state topics.
+// The next person to reach for topic.Default — for which Bucket is not inert —
+// needs to find out here rather than from a fleet of relocated state topics.
 func TestSlotBucketIsInertForThisBridge(t *testing.T) {
 	layout := testRenderer("en").Layout()
 	dev := goldenUnit()

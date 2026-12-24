@@ -74,19 +74,15 @@ func (r *statePlaneRig) stateWrites() int {
 // TestEveryPublishIsAtMostOnce is the wire-level half of "nothing moved".
 //
 // Every release of this bridge has published every message at QoS 0, and
-// publisher.StateConfig's zero value means *unset* and resolves to QoS 1 —
-// so the one change this migration could have made without touching a
-// payload byte is invisible to every golden file in this directory. This pin
-// reads the level off the transport call itself, for the discovery configs
-// and the state values alike, and asserts the retain flag in the same pass
-// because a non-retained state leaves every entity at "unknown" after a Home
-// Assistant restart.
+// publisher.StateConfig's zero value means *unset* and resolves to QoS 1 — a
+// change no golden file in this directory would show. This pin reads the level
+// off the transport call itself, for the discovery configs and the state values
+// alike, and asserts the retain flag in the same pass because a non-retained
+// state leaves every entity at "unknown" after a Home Assistant restart.
 //
-// It is stated as an inherited choice being preserved rather than as an
-// endorsement. QoS 0 is a real cost — the library's own
-// publisher.availability.at_most_once warning names it: a marker lost at
-// QoS 0 leaves an entity wrongly available until the next flip, which for a
-// crash is never. Changing it is its own release.
+// QoS 0 has a cost the library's publisher.availability.at_most_once warning
+// names: a marker lost at QoS 0 leaves an entity wrongly available until the
+// next flip.
 func TestEveryPublishIsAtMostOnce(t *testing.T) {
 	_, wire := capturePublishWire(t, goldenUnit(), goldenReport())
 	if len(wire) == 0 {
@@ -243,8 +239,8 @@ func TestEmptyStateValueStillRetracts(t *testing.T) {
 	}
 }
 
-// TestStatePlaneRefusesAStateWriteIntoItsOwnCommandFilter pins the guard this
-// bridge had no equivalent of.
+// TestStatePlaneRefusesAStateWriteIntoItsOwnCommandFilter pins the library's
+// collision guard on this bridge's filter.
 //
 // A state topic that fell inside `<name>/set/+/+/+` would be echoed straight
 // back into Coordinator.handleSet — the process commanding itself, with
@@ -345,9 +341,8 @@ func TestStatusValuesAreTyped(t *testing.T) {
 // the only string provably equal to the published config's.
 //
 // Mutation check: pointing the assertion at harender.Layout.State instead of
-// ComponentStateTopic still passes today and would keep passing when a
-// binary_sensor or a button is added (F7) — so the check is deliberately on
-// the component, and TestLibraryRenderReproducesTheStateTopics in
+// ComponentStateTopic still passes today — so the check is deliberately on the
+// component, and TestLibraryRenderReproducesTheStateTopics in
 // library_render_test.go is what proves the two are currently equal.
 func TestStateTopicMatchesTheComponentTheConfigDeclares(t *testing.T) {
 	captured := capturePublish(t, goldenUnit(), goldenReport())

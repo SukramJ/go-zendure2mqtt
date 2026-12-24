@@ -258,11 +258,10 @@ func TestConnectedTopicIsOneString(t *testing.T) {
 // TestWillIsTheRuntimesStatement pins the Last Will as data the runtime
 // produces rather than a literal in main.go.
 //
-// The measured defect in two sibling bridges is a will whose topic no
-// published entity references: the broker dutifully writes its payload on a
-// hard crash and every entity in Home Assistant stays available forever,
-// showing the last value it ever saw. Reading it off the runtime is what
-// makes that unreachable — the topic every entity reads and the 0 that
+// With a will whose topic no published entity references, the broker writes its
+// payload on a hard crash and every entity in Home Assistant stays available
+// forever, showing the last value it ever saw. Reading it off the runtime is
+// what makes that unreachable — the topic every entity reads and the 0 that
 // AnnounceOffline writes.
 //
 // The QoS is asserted too: the will is the one place a publisher.QoS crosses
@@ -348,20 +347,15 @@ func TestDeviceReachabilityIsAStatusItem(t *testing.T) {
 	}
 }
 
-// TestBirthMessageReplaysTheDeclaredConfigs is F6 of the ADR 0070 phase-5
-// measurement, fixed.
+// TestBirthMessageReplaysTheDeclaredConfigs: Home Assistant's birth message
+// makes the runtime write its documents again.
 //
-// This bridge had no Home Assistant birth subscription at all: all four of
-// its Subscribe sites were accounted for and none was <hass_base>/status.
-// Discovery is retained, so an HA restart was survived — but a broker
-// restarted without persistence, or one whose retained store was cleared,
-// left Home Assistant with no entities until the daemon was restarted, and
-// nothing in the logs said so.
+// Discovery is retained, so a Home Assistant restart is survived without it —
+// but with a cleared retained store Home Assistant would find no document, and
+// nothing in the logs would say so.
 //
-// Adopting publisher.Runtime.WatchBirth adds a subscription, not a publish.
-// The replay it performs on the rising edge does publish — the same 29
-// retained configs, byte-identical to what this process already declared —
-// and that is the fix rather than a side effect.
+// What the replay publishes is byte-identical to what this process already
+// declared.
 //
 // Mutation check: removing the WatchBirth call from Run leaves nothing
 // subscribed to homeassistant/status and fakeBroker.deliver fails the test
@@ -401,12 +395,10 @@ func TestBirthMessageReplaysTheDeclaredConfigs(t *testing.T) {
 	}
 
 	rig.broker.deliver(t, "homeassistant/status", []byte("online"))
-	// The replay runs on the runtime's own worker, off the read loop —
-	// deliberately, since each publish would otherwise wait on an
-	// acknowledgement only the read loop could deliver. Since go-hamqtt
-	// v0.42.0 Close cancels a replay in flight instead of draining it
-	// (HQ-P0-conc-21), so the test waits
-	// for the replay to land before it closes the runtime.
+	// The replay runs on the runtime's own worker, off the read loop, which its
+	// publishes must not hold up. Since go-hamqtt v0.42.0 Close cancels a
+	// replay in flight instead of draining it, so the test waits for the replay
+	// to land before it closes the runtime.
 	deadline := time.Now().Add(2 * time.Second)
 	for configPublishes(rig.broker.publishes(), before) < len(declared) && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -444,9 +436,8 @@ func configPublishes(wire []wireRecord, skip int) int {
 	return n
 }
 
-// TestOrphanSweepRetractsOnlyThisDevicesOwnStaleConfigs is the pin the
-// measurement asked this step for: the sweep can retract a live config if
-// ownership is wrong, and no golden file covers it.
+// TestOrphanSweepRetractsOnlyThisDevicesOwnStaleConfigs: the sweep can retract
+// a live config if ownership is wrong, and no golden file covers it.
 //
 // The retained tree below is deliberately hostile. It holds, beside this
 // device's 29 live configs:
@@ -464,16 +455,15 @@ func configPublishes(wire []wireRecord, skip int) int {
 //     belongs to somebody else, which is why ownership is checked on the
 //     payload and not only on the topic;
 //   - a stale device document of a battery pack this unit no longer reports,
-//     which is the document-form orphan and did not exist before step 5;
+//     which is the document-form orphan;
 //   - a five-segment config and another writer's device document, neither of
 //     which is a form or a namespace this bridge publishes;
 //   - an already-empty retained topic, which the broker is clearing anyway.
 //
-// Mutation check: widening the Owns predicate to drop the serial scope
-// retracts the second unit's config; dropping the IsOwnConfig payload check
-// retracts the impostor; removing the `!published[topic]` filter retracts all
-// 29 live configs, which is the failure mode that cost a sibling consumer its
-// whole security plane on every restart.
+// Mutation check: widening the Owns predicate to drop the serial scope retracts
+// the second unit's config; dropping the IsOwnConfig payload check retracts the
+// impostor; removing the `!published[topic]` filter retracts all 29 live
+// configs.
 func TestOrphanSweepRetractsOnlyThisDevicesOwnStaleConfigs(t *testing.T) {
 	const (
 		ours       = "homeassistant/sensor/zendure2mqtt_SF2400AC0012345_gone_away/config"
@@ -503,8 +493,7 @@ func TestOrphanSweepRetractsOnlyThisDevicesOwnStaleConfigs(t *testing.T) {
 	rig := newBrokerRig(t, retained)
 
 	// The live fleet has to be published before the sweep runs, or the pass
-	// judges all 29 of this device's configs unclaimed and deletes them. That
-	// ordering is the measured hazard, not a detail.
+	// judges all 29 of this device's configs unclaimed and deletes them.
 	ctx := t.Context()
 	published := rig.seedFleet(t)
 
@@ -596,9 +585,9 @@ func TestOwnsDeviceConfigTopicIsScopedToOneDevice(t *testing.T) {
 		// is part of the compared prefix.
 		{"serial prefix", publisher.ConfigTopic{Platform: "sensor", ObjectID: root + "_SF2400AC001234_x"}, false},
 		{"five-segment form", publisher.ConfigTopic{Platform: "sensor", NodeID: root + "_" + sn, ObjectID: "electric_level"}, false},
-		// The document form is this bridge's own since step 5, and the
-		// legacy per-entity rows above stay owned because their retained
-		// configs outlive the upgrade.
+		// The document form is this bridge's own since 0.8.0, and the legacy
+		// per-entity rows above stay owned because their retained configs
+		// outlive the upgrade.
 		{"our device document", publisher.ConfigTopic{NodeID: root + "_" + sn, Bundle: true}, true},
 		{"our pack document", publisher.ConfigTopic{NodeID: root + "_" + sn + "_pack_AO4H", Bundle: true}, true},
 		{"another unit's document", publisher.ConfigTopic{NodeID: root + "_SF2400AC0099999", Bundle: true}, false},
@@ -616,22 +605,17 @@ func TestOwnsDeviceConfigTopicIsScopedToOneDevice(t *testing.T) {
 	}
 }
 
-// TestRunSubscribesBothPlanes pins what Run registers, because the two
-// subscriptions are wired in different places and one of them did not exist
-// before this step.
+// TestRunSubscribesBothPlanes pins what Run registers: the two subscriptions
+// are wired in different places.
 //
-// The command filter has always been there. The Home Assistant birth topic is
-// new — F6 — and it is the cheapest half of the fix to get wrong: WatchBirth
-// returns an error a caller could log and forget, and the symptom of a
-// missing birth subscription is nothing at all until a broker loses its
+// WatchBirth returns an error a caller could log and forget, and the symptom of
+// a missing birth subscription is nothing at all until a broker loses its
 // retained store. Asserting the filter set is what makes the wiring, rather
 // than the library call, the thing under test.
 //
-// Mutation check: deleting either subscribe from Run fails this test;
-// deleting the retry that follows a failed subscribe does not, and is covered
-// by nothing — a deliberate gap, recorded here rather than left implied,
-// because the retry needs a transport that fails once and then succeeds and
-// the value of pinning it is lower than the value of saying it is unpinned.
+// Mutation check: deleting either subscribe from Run fails this test; deleting
+// the retry that follows a failed subscribe does not, and is covered by
+// nothing.
 func TestRunSubscribesBothPlanes(t *testing.T) {
 	rig := newBrokerRig(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -657,10 +641,10 @@ func TestRunSubscribesBothPlanes(t *testing.T) {
 	<-done
 }
 
-// TestWatchBirthListensOnTheConfiguredBirthTopic: the production runtime
-// config (HARuntimeConfig) carries HASS_BIRTH_TOPIC to the runtime, so
-// WatchBirth subscribes the configured topic; unset, it is
-// homeassistant/status whatever HASS_BASE_TOPIC is (go-hamqtt decision 72).
+// TestWatchBirthListensOnTheConfiguredBirthTopic: the production runtime config
+// (HARuntimeConfig) carries HASS_BIRTH_TOPIC to the runtime, so WatchBirth
+// subscribes the configured topic; unset, it is homeassistant/status whatever
+// HASS_BASE_TOPIC is.
 func TestWatchBirthListensOnTheConfiguredBirthTopic(t *testing.T) {
 	for _, tc := range []struct{ base, birth, want string }{
 		{base: "homeassistant", want: "homeassistant/status"},

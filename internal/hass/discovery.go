@@ -4,13 +4,13 @@
 // Package hass publishes this bridge's Home Assistant MQTT auto-discovery
 // documents, and owns the identity strings they carry.
 //
-// Since ADR 0070 phase 5 step 5 the form is Home Assistant's device-based
-// discovery: one retained document per device at
-// <base>/device/<node_id>/config, carrying the device block, the origin block
-// and every one of that device's components. It replaced 29 retained
-// per-entity configs at <base>/<platform>/<unique_id>/config — four segments,
-// no node-id level, which Home Assistant permits and which is why the
-// migration needed [publisher.LegacyTopicByUniqueID] to retract them.
+// Since 0.8.0 the form is Home Assistant's device-based discovery: one retained
+// document per device at <base>/device/<node_id>/config, carrying the device
+// block, the origin block and every one of that device's components. It
+// replaced 29 retained per-entity configs at
+// <base>/<platform>/<unique_id>/config — four segments, no node-id level, which
+// Home Assistant permits and which is why the migration needed
+// [publisher.LegacyTopicByUniqueID] to retract them.
 //
 // The payloads themselves are rendered by internal/harender through the
 // shared go-hamqtt model; this package decides what to publish and when, and
@@ -113,28 +113,21 @@ func New(base, name, identity string, render BundleRenderer, pub BundleWriter, l
 	}
 }
 
-// Publish emits the retained device document for every Home Assistant device
-// in a report — the main unit and one per battery pack — and returns the set
-// of document topics that make up this device's current entity set, whether
-// freshly published this call or already sent earlier in the process
-// lifetime. The caller reconciles this set against the broker's retained
-// configs to clear orphans (see the coordinator's reconcileOrphans). Points
-// without a catalog entry or platform are skipped, and an owner that mints no
-// entity at all publishes nothing: an empty `components` map is not a device
-// with no entities, it is Home Assistant's instruction to remove every entity
-// of that device.
+// Publish emits the retained device document for every Home Assistant device in
+// a report — the main unit and one per battery pack — and returns the set of
+// document topics that make up this device's current entity set, whether
+// freshly published this call or already sent earlier in the process lifetime.
+// The caller reconciles this set against the broker's retained configs to clear
+// orphans (see the coordinator's reconcileOrphans). Points without a catalog
+// entry or platform are skipped, and an owner that mints no entity at all
+// publishes nothing.
 //
-// The guard is payload-blind, and stays so. It fires on a unique_id never
-// published in this process, so the first report of a process decides the
-// retained document for the rest of it and a catalog edit does not reach the
-// broker until a restart. That is F1 of the ADR 0070 phase-5 measurement,
-// preserved rather than fixed here because a defect fixed inside the step
-// that also moves every payload is a defect nobody can measure. One
-// consequence of the document form is unavoidable and is a narrowing rather
-// than a fix: when a *new* entity appears mid-process its device's whole
-// document is rewritten, so that one publish also carries the current bodies
-// of its siblings. There is one document per device; it cannot be written
-// per entity.
+// The guard is payload-blind: it fires on a unique_id never published in this
+// process, so the first report of a process decides the retained document for
+// the rest of it and a catalog edit does not reach the broker until a restart.
+// When a *new* entity appears mid-process its device's whole document is
+// rewritten, so that one publish also carries the current bodies of its
+// siblings: there is one document per device.
 func (d *Discovery) Publish(
 	ctx context.Context,
 	dev source.Device,
@@ -265,21 +258,16 @@ func (d *Discovery) Reopen() {
 // second renderer can be proved to produce the same string rather than a
 // second copy of the same formula.
 //
-// Home Assistant keys its entity registry on this and has no migration path
-// for it, so the string is frozen: ADR 0070 sanctions a re-key for the
-// bridges and this one declines it. Declining it is why this bridge was
-// chosen as the pilot — and it is what makes the device-document migration
-// survivable, because an entity whose unique_id is unchanged keeps its
-// history, its name override, its icon, its area and its automations when its
-// config moves from a per-entity topic into a device document.
+// Home Assistant keys its entity registry on this and has no migration path for
+// it, so the string is frozen. An entity whose unique_id is unchanged keeps its
+// history, its name override, its icon, its area and its automations; that is
+// what carried the fleet from the per-entity topics into the device document.
 //
-// Note that root is config.Config.IdentityRoot — the configured MQTT_TOPIC,
-// or "zendure2mqtt" when it is unset — and therefore operator-configurable,
-// which is F2 of the phase-5 measurement: changing MQTT_TOPIC re-keys every
-// entity. That defect is preserved here deliberately — this function is a
-// record of what is published, not of what should be. 0.10.0 moved the
-// default topic name to "zendure" and kept this root where it was, so the
-// new default moves topics and not identities.
+// Note that root is config.Config.IdentityRoot — the configured MQTT_TOPIC, or
+// "zendure2mqtt" when it is unset — and therefore operator-configurable:
+// changing MQTT_TOPIC re-keys every entity. 0.10.0 moved the default topic name
+// to "zendure" and kept this root where it was, so the new default moves topics
+// and not identities.
 func UniqueID(root, sn, packSN, topicLeaf string) string {
 	if packSN != "" {
 		return fmt.Sprintf("%s_%s_pack_%s_%s", root, sn, packSN, topicLeaf)
@@ -288,9 +276,9 @@ func UniqueID(root, sn, packSN, topicLeaf string) string {
 }
 
 // PackSoftVersion returns a battery pack's firmware version
-// (packData.softVersion) as a string, or "" if the report does not carry it.
-// It is the pack sub-device's only source of sw_version, and it is exported
-// for the parallel rendering path of ADR 0070 phase 5, step 2.
+// (packData.softVersion) as a string, or "" if the report does not carry it. It
+// is the pack sub-device's only source of sw_version, exported for
+// internal/harender.
 func PackSoftVersion(report *model.Report, packSN string) string {
 	if report == nil {
 		return ""
@@ -335,13 +323,11 @@ func DeviceName(dev source.Device, packSN string) string {
 // "zendure_hoa1_electric_level". It seeds default_entity_id so entity_ids
 // stay stable while the display name is localized.
 //
-// Exported for the parallel rendering path of ADR 0070 phase 5, step 2, and
-// exported rather than reimplemented there on purpose: two of the strings
-// this produces are pinned *defects* — a pack-serial hyphen-vs-underscore
-// collision that gives two entities one default_entity_id (F8), and a
-// dropped "é" where the shared library transliterates — and a defect is only
-// pinned if the thing under test is the function that has it. A copy would
-// let one of the two paths be fixed while the other kept the pin green.
+// Exported for internal/harender, which calls it rather than restating it. Two
+// of the strings it produces lose something, and both are pinned by tests: two
+// pack serials that differ only in a hyphen and an underscore give two entities
+// one default_entity_id, and an "é" is dropped where the shared library
+// transliterates it.
 func EntityObjectID(deviceName, topic string) string {
 	return collapseTokens(slugify(deviceName + "_" + topic))
 }

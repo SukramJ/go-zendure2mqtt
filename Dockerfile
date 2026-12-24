@@ -6,9 +6,9 @@
 # Go's net package — that means the runtime image can be distroless,
 # carrying no shell, no package manager and no userland to attack.
 #
-# zendure.yaml is copied alongside the binary (the operator-editable
-# ONECTA characteristic catalog is deliberately NOT embedded) so it can be
-# overridden via a bind-mount without rebuilding.
+# zendure.yaml, the operator-editable property catalog, is copied alongside
+# the binary and deliberately NOT embedded, so it can be overridden via a
+# bind-mount without rebuilding.
 
 # ---------- Stage 1: build ----------
 FROM golang:1.27.5-alpine AS builder
@@ -43,18 +43,18 @@ RUN go build -trimpath \
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 
-# Binaries + YAML assets — zendure.yaml lives next to the binary
-# so the daemon's locator picks it up via os.Executable.
+# Binaries + YAML assets — the daemon reads zendure.yaml from its working
+# directory (the --catalog default), which is /app.
 COPY --from=builder /out/zendure2mqtt /out/zendure2mqtt-util /app/
 COPY --from=builder /src/zendure.yaml /src/config-template.yaml /app/
 
 # /config is the canonical mount point for the operator's config.yaml.
-# XDG_CONFIG_HOME steers config.Locate at the mount so a `docker run -v
-# ./my-config:/config:ro` Just Works.
+# XDG_CONFIG_HOME steers config.Locate at the mount: with `docker run -v
+# ./my-config:/config:ro` it reads my-config/zendure2mqtt/config.yaml.
 VOLUME ["/config"]
 ENV XDG_CONFIG_HOME=/config
 
-# Diagnostic web UI / OAuth callback. When enabled set WEB_BIND to
+# Diagnostic web UI. When enabled set WEB_BIND to
 # 0.0.0.0:8080 (the 127.0.0.1 default is unreachable from outside the
 # container) and publish the port with `docker run -p 8080:8080`.
 EXPOSE 8080

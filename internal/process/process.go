@@ -111,11 +111,10 @@ func Resolve(rep *model.Report, cat *catalog.Catalog) []Point {
 }
 
 // sanitizeSegment makes a device-supplied string safe as an MQTT topic level:
-// characters that would inject a level ('/') or a wildcard ('+', '#'), plus
-// NUL and invalid UTF-8, are replaced with '_'. An MQTT PUBLISH to a wildcard
-// or non-UTF-8 topic is a protocol violation the broker (and go-mqtt's own
-// validation) rejects, and a rejected publish would count against the output
-// circuit breaker — one hostile report could otherwise mute the whole bridge.
+// characters that would inject a level ('/') or a wildcard ('+', '#'), plus NUL
+// and invalid UTF-8, are replaced with '_'. An MQTT PUBLISH to a wildcard or
+// non-UTF-8 topic is a protocol violation go-mqtt refuses, so the value would
+// never arrive.
 func sanitizeSegment(s string) string {
 	if s == "" {
 		return "_"
