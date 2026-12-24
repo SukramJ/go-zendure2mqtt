@@ -5,6 +5,13 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## 1.1.0
+
+A diagnostic report that could not be written to disk opens all the same,
+and the Diagnostics page gives the right advice for a command the bridge
+cannot route and for a finished recording. The image carries
+`THIRD-PARTY-NOTICES.md` and `LICENSE`. No option changed.
+
 ## 1.0.0
 
 First stable release. evcc 0.321 starts with the documented `evcc.yaml`

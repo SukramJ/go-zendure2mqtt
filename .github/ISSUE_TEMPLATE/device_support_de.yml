@@ -46,7 +46,7 @@ body:
       required: true
     attributes:
       label: go-zendure2mqtt-Version
-      placeholder: 1.0.0
+      placeholder: 1.1.0
   - type: textarea
     id: report
     validations:
