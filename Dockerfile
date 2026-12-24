@@ -47,6 +47,8 @@ WORKDIR /app
 # directory (the --catalog default), which is /app.
 COPY --from=builder /out/zendure2mqtt /out/zendure2mqtt-util /app/
 COPY --from=builder /src/zendure.yaml /src/config-template.yaml /app/
+COPY --from=builder /src/LICENSE /src/THIRD-PARTY-NOTICES.md /app/
+COPY --from=builder /src/licenses /app/licenses
 
 # /config is the canonical mount point for the operator's config.yaml.
 # XDG_CONFIG_HOME steers config.Locate at the mount: with `docker run -v

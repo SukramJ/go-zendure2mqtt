@@ -17,10 +17,8 @@ import (
 
 // The retained sweep of openccu-loom ADR 0083 ("Migration"): 0.10.0 moved
 // every topic, and the retained values the old layout left on the broker
-// would otherwise stand there forever. It runs on every start for the life of
-// the 0.x line that introduced the new layout — it is idempotent, and it also
-// cleans up after a rollback and re-upgrade — and goes with the next breaking
-// release.
+// would otherwise stand there forever. It runs on every start: it is
+// idempotent, and it also cleans up after a rollback and re-upgrade.
 //
 // What it clears, and the rules that keep it from clearing anything else:
 //

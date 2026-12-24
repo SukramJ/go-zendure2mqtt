@@ -200,8 +200,9 @@ func (b *Backend) Devices() []source.Device {
 }
 
 // Run logs in, opens the cloud MQTT/TLS session and streams telemetry to
-// onReading until ctx is cancelled. A login or connect failure is logged and
-// the backend stays idle (non-fatal) so the output broker keeps running.
+// onReading until ctx is cancelled. A failed login or connect is logged and
+// tried again; without a token the backend stays idle. Neither ends Run, so the
+// output broker keeps running.
 func (b *Backend) Run(ctx context.Context, onReading source.Handler) error {
 	if b.token == "" {
 		b.logger.Warn("cloud.token_missing",

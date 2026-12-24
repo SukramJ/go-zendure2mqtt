@@ -59,6 +59,8 @@ FROM ${BUILD_FROM}
 # /app the WORKDIR below.
 COPY --from=builder /out/zendure2mqtt /usr/bin/zendure2mqtt
 COPY --from=builder /src/zendure.yaml /app/zendure.yaml
+COPY --from=builder /src/LICENSE /src/THIRD-PARTY-NOTICES.md /app/
+COPY --from=builder /src/licenses /app/licenses
 
 WORKDIR /app
 

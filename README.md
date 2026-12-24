@@ -293,10 +293,11 @@ integration's options.
 > broker on localhost. Because nothing was re-keyed, the old release then
 > re-adopts the same entities with their history intact.
 >
-> Downgrading from 0.10.x to 0.9.x needs no discovery step — both publish the
-> same documents at the same topics — but the old release publishes the old
-> topics again, and the new layout's retained `zendure/…` topics stay until
-> cleared (`mosquitto_sub -t 'zendure/#' -v --retained-only` lists them).
+> Downgrading from 0.10.x to 0.9.x needs no discovery step — both publish their
+> documents at the same topics with the same ids, so the old release replaces
+> them — but it publishes the old topics again, and the new layout's retained
+> `zendure/…` topics stay until cleared
+> (`mosquitto_sub -t 'zendure/#' -v --retained-only` lists them).
 
 See [`changelog.md`](changelog.md) for the full migration note, and
 [`addon/DOCS.md`](addon/DOCS.md) for the add-on's copy.

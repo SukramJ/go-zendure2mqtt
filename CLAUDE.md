@@ -19,7 +19,7 @@ a Home Assistant add-on.
 ```bash
 make build            # both binaries → bin/ (ldflags inject version/commit/date)
 make test             # full suite with -race
-make check            # pre-commit gate: vet + fmt-check + lint + tidy-check + test
+make check            # the local gate: vet + fmt-check + lint + tidy-check + test
 make fmt              # gofumpt + goimports
 go build ./... && go test ./...   # quick local loop (no dev tooling needed)
 

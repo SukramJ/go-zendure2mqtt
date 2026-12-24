@@ -5,7 +5,8 @@
 - **Heads and notices**: the heads of the files name "The go-zendure2mqtt
   Authors" (`AUTHORS`); `THIRD-PARTY-NOTICES.md` lists what comes from another
   work, `docs/provenance.md` has the rules and `script/headercheck` checks
-  them. The release archives carry the notices page and the licence texts.
+  them. The release archives and the images carry the notices page and the
+  licence texts.
 - **Comments and pages**: statements about the device, Home Assistant and the
   libraries checked and corrected.
 

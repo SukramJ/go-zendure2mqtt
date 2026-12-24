@@ -35,9 +35,9 @@ every status value with `jq: .val`.
 | `pv/power` | W | `solarInputPower`, only on units that report solar inputs |
 
 The four limits are the ones evcc's own `zendure-solarflow-battery` template
-reads; each is published once the unit reports its property. Zendure units
-report no energy counters, so the profile's optional `energy`
-and `returnenergy` are not published.
+reads; each is published once the unit reports its property. The bridge
+knows no energy counter of a unit, so the profile's optional `energy` and
+`returnenergy` are not published.
 
 | Command item | Payload | Effect |
 | --- | --- | --- |

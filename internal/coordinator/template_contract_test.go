@@ -276,7 +276,7 @@ func (c contractComponent) accepts(state string) error {
 			hi = 100 // Home Assistant's DEFAULT_MAX_VALUE
 		}
 		if _, ok := c.body["min"]; !ok {
-			lo = 1 // DEFAULT_MIN_VALUE
+			lo = 0 // DEFAULT_MIN_VALUE
 		}
 		if f < lo || f > hi {
 			return fmt.Errorf("number state %v outside %v..%v", f, lo, hi)
