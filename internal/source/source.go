@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package source defines the transport-neutral seam between the bridge
 // core and a concrete Zendure backend.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package process turns a raw [model.Report] into a flat list of
 // publishable [Point]s: catalog lookup, scaling, value mapping and

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Command zendure2mqtt is the standalone daemon that bridges Zendure
 // devices (locally via the on-board HTTP API / zenSDK, or via the Zendure

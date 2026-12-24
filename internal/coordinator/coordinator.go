@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package coordinator is the transport-neutral core: it consumes readings
 // from a [source.Backend], resolves them through the catalog, publishes

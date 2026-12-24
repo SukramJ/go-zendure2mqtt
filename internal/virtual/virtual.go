@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package virtual defines synthetic on/off switches that have no single
 // backing property. Toggling one writes a whole set of device properties
