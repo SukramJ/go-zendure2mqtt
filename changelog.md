@@ -21,6 +21,14 @@
   regardless of case; a key given twice in different case is refused with an
   error naming it. A key that had no effect so far takes effect with this
   version.
+- **Diagnostic reports of the installed service survive a restart**: the
+  service of `script/install.sh` had no directory it may write to, and its
+  reports were lost with every restart. They are now in
+  `/var/lib/go-zendure2mqtt`. **For an existing installation run the installer
+  again**; it rewrites the systemd unit and leaves `config.yaml` alone. A
+  `ZENDURE_DATA_DIR` of your own needs `ReadWritePaths=` with that directory
+  in a drop-in (`systemctl edit go-zendure2mqtt`), also below
+  `/etc/go-zendure2mqtt`.
 - **`make hooks` blocks commits on `main`**: it pointed git at a directory that
   did not exist. The hook is there now; `ALLOW_MAIN_COMMIT=1` lets one commit
   through.

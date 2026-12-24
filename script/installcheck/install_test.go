@@ -28,6 +28,13 @@ func sourced(t *testing.T, input, commands string) string {
 	if err != nil {
 		t.Skip("no bash")
 	}
+	// Go keeps a test's result until a file the test itself looked at changes;
+	// it does not see what bash reads.
+	for _, file := range []string{"../install.sh", "../../config-template.yaml"} {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmd := exec.CommandContext(t.Context(), bash, "-c", ". ../install.sh; TTY=/dev/stdin\n"+commands)
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Env = append(os.Environ(), "PREFIX=/opt/z", "CONFIG_FILE=/etc/z/config.yaml", "REPO=owner/repo")
@@ -125,13 +132,20 @@ func TestWizardWritesAConfigurationTheDaemonReads(t *testing.T) {
 	}
 }
 
-// TestUnitNamesTheCatalog: a service starts in the root directory, where no
-// catalog is.
-func TestUnitNamesTheCatalog(t *testing.T) {
-	unit := sourced(t, "", "render_unit")
-	const want = "ExecStart=/opt/z/zendure2mqtt --config /etc/z/config.yaml --catalog /opt/z/zendure.yaml\n"
-	if !strings.Contains(unit, want) {
-		t.Errorf("the unit lacks %q:\n%s", want, unit)
+// TestUnitNamesTheCatalogAndAPlaceForTheReports: a service starts in the root
+// directory, where no catalog is, and its user has no home directory to keep
+// the diagnostic reports in.
+func TestUnitNamesTheCatalogAndAPlaceForTheReports(t *testing.T) {
+	lines := strings.Split(sourced(t, "", "render_unit"), "\n")
+	for _, want := range []string{
+		"ExecStart=/opt/z/zendure2mqtt --config /etc/z/config.yaml --catalog /opt/z/zendure.yaml",
+		"StateDirectory=go-zendure2mqtt",
+		"StateDirectoryMode=0700",
+		"Environment=XDG_STATE_HOME=/var/lib/go-zendure2mqtt",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the unit lacks %q", want)
+		}
 	}
 }
 
@@ -142,6 +156,9 @@ func TestHookRefusesACommitOnMain(t *testing.T) {
 	}
 	hook, err := filepath.Abs(filepath.Join("..", "..", ".githooks", "pre-commit"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(hook); err != nil { // as in sourced: Go then sees a change of it
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

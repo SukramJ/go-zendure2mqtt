@@ -323,7 +323,8 @@ reports while you operate it, with your notes. Both go into the *Device
 support* issue form.
 
 The newest 20 reports per kind are kept in `$ZENDURE_DATA_DIR/diagreports`
-(the add-on: `/data/diagreports`), else
+(the add-on: `/data/diagreports`; the service of the Linux installer:
+`/var/lib/go-zendure2mqtt/zendure2mqtt/diagreports`), else
 `$XDG_STATE_HOME/zendure2mqtt/diagreports` or
 `~/.local/state/zendure2mqtt/diagreports`; without a writable directory they
 stay in memory. In a container, mount a volume and set `ZENDURE_DATA_DIR`.
