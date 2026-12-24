@@ -1,5 +1,30 @@
 # Unreleased
 
+## Fixed
+
+- **`script/install.sh` finds the release**: it asked for an address without
+  the `v` of the release tags and stopped with "download failed … 404".
+- **The installer asks for what the bridge needs**: it asked for a client ID
+  and a client secret that nothing reads, and left the example unit
+  `192.168.1.50` in the configuration. It now asks for the connection and then
+  for the units (serial number, address, name) or the cloud app token. Without
+  a terminal the question no longer ends up in `MQTT_SERVER`.
+- **The installed service finds its catalog**: the systemd unit did not name
+  `zendure.yaml`, and the daemon stopped at the start with "open zendure.yaml:
+  no such file or directory". The unit names it now; running the installer
+  again rewrites the unit. Without `--catalog`, `zendure2mqtt` and
+  `zendure2mqtt-util` look in the working directory first and then beside the
+  program, so the installed tool works from any directory.
+- **Configuration keys in lower or mixed case are honoured**: a key such as
+  `refresh: 30`, `device_name:` in `LOCAL_DEVICES` or an override such as
+  `ZENDURE_refresh=30` had no effect, without a message. Keys are now matched
+  regardless of case; a key given twice in different case is refused with an
+  error naming it. A key that had no effect so far takes effect with this
+  version.
+- **`make hooks` blocks commits on `main`**: it pointed git at a directory that
+  did not exist. The hook is there now; `ALLOW_MAIN_COMMIT=1` lets one commit
+  through.
+
 ## Changed
 
 - **Heads and notices**: the heads of the files name "The go-zendure2mqtt

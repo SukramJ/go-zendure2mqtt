@@ -5,6 +5,7 @@ package config_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -256,5 +257,59 @@ func TestHASSBirthTopic(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "HASS_BIRTH_TOPIC") {
 			t.Errorf("HASS_BIRTH_TOPIC %q: err = %v, want a refusal naming the key", bad, err)
 		}
+	}
+}
+
+// TestKeysAreMatchedInAnyCase: yaml.v3 compares a key with the field's tag
+// exactly, so without help a key in another case has no effect and nobody is
+// told.
+func TestKeysAreMatchedInAnyCase(t *testing.T) {
+	env := fakeEnv{vals: map[string]string{"ZENDURE_web_enable": "true"}}
+	cfg, err := config.Load(strings.NewReader(`
+mqtt_server: broker.local
+Refresh: 42
+charge_active_value: 800
+local_devices:
+  - sn: SN1
+    Host: 192.0.2.10
+    device_name: Balkon
+`), env)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MQTTServer != "broker.local" || cfg.Refresh != 42 || cfg.ChargeActiveW() != 800 {
+		t.Errorf("server %q, refresh %d, charge %d; want broker.local, 42, 800",
+			cfg.MQTTServer, cfg.Refresh, cfg.ChargeActiveW())
+	}
+	if !cfg.WebEnable {
+		t.Error("ZENDURE_web_enable had no effect")
+	}
+	want := config.LocalDevice{SN: "SN1", Host: "192.0.2.10", DeviceName: "Balkon"}
+	if len(cfg.LocalDevices) != 1 || cfg.LocalDevices[0] != want {
+		t.Errorf("devices = %+v, want %+v", cfg.LocalDevices, want)
+	}
+}
+
+// TestKeyGivenTwiceIsRefused: which of the two spellings the operator means is
+// not knowable.
+func TestKeyGivenTwiceIsRefused(t *testing.T) {
+	_, err := config.Load(strings.NewReader(`
+MQTT_SERVER: a
+mqtt_server: b
+LOCAL_DEVICES:
+  - SN: SN1
+    HOST: 192.0.2.10
+    host: 192.0.2.11
+`), fakeEnv{})
+	verr, ok := errors.AsType[*config.ValidationError](err)
+	if !ok {
+		t.Fatalf("expected *ValidationError, got %v", err)
+	}
+	want := []string{
+		"LOCAL_DEVICES[0].HOST is set more than once (keys differ only in case)",
+		"MQTT_SERVER is set more than once (keys differ only in case)",
+	}
+	if !slices.Equal(verr.Issues, want) {
+		t.Errorf("issues = %q, want %q", verr.Issues, want)
 	}
 }

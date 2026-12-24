@@ -123,7 +123,7 @@ func cmdReport(args []string) error {
 func cmdResolve(args []string) error {
 	fs := flag.NewFlagSet("resolve", flag.ExitOnError)
 	host := fs.String("host", "", "device IP or hostname")
-	catalogPath := fs.String("catalog", "zendure.yaml", "path to the property catalog")
+	catalogPath := fs.String("catalog", catalog.Locate(), "path to the property catalog")
 	lang := fs.String("lang", "en", "language of the enum labels shown beside their tokens (en|de)")
 	_ = fs.Parse(args)
 	if *host == "" {
@@ -223,7 +223,7 @@ func cmdCloudLogin(args []string) error {
 // cmdCatalogCheck loads the catalog and prints a summary.
 func cmdCatalogCheck(args []string) error {
 	fs := flag.NewFlagSet("catalog-check", flag.ExitOnError)
-	path := fs.String("catalog", "zendure.yaml", "path to the property catalog")
+	path := fs.String("catalog", catalog.Locate(), "path to the property catalog")
 	_ = fs.Parse(args)
 	cat, err := catalog.LoadFile(*path)
 	if err != nil {

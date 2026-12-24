@@ -147,7 +147,7 @@ fuzz: ## run every Fuzz target in $(FUZZ_PKG) for FUZZTIME (default 5m; local/pe
 # line. Four packages have no test file at all (cmd/zendure2mqtt-util,
 # internal/source, internal/version, internal/zendure/model).
 #
-# script/ is left out: script/headercheck is a check that is all test code.
+# script/ is left out: its packages are checks that are all test code.
 COVER_MIN ?= 25
 COVER_MIN_OVERRIDES ?= \
 	cmd/zendure2mqtt=0 \
