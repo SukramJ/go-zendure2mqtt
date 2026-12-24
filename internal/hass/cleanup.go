@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package hass
 
@@ -15,12 +15,10 @@ import (
 // another integration or another bridge instance.
 //
 // Both discovery forms are recognised, and both have to be. The device
-// documents this daemon publishes today are one; the per-entity configs every
-// release before ADR 0070 phase 5 step 5 published are the other, and those
-// are still retained on every installed broker until this daemon clears them.
-// A sweep blind to the old form would leave the whole legacy fleet standing
-// as duplicate ghost entities — which is precisely what the ADR requires the
-// first start to clear.
+// documents this daemon publishes are one; the per-entity configs every release
+// before 0.8.0 published are the other, and those stay retained on a broker
+// until this daemon clears them. A sweep blind to the old form would leave the
+// whole legacy fleet standing as duplicate ghost entities.
 //
 // The test is the same in both: the unique_id must be in this bridge's
 // `<identity>_` namespace and the state topic, where there is one, must be
@@ -30,21 +28,19 @@ import (
 // because a document is owned as a whole — it is retracted as a whole — and
 // one foreign component in it would mean the topic is not ours to clear.
 //
-// The `_` in `<root>_` is load-bearing and is not cosmetic. A sibling bridge
-// configured with a *nested* root — `zendure2mqtt/garage` while this instance
-// runs on `zendure2mqtt` — mints unique_ids like
-// `zendure2mqtt/garage_SN_leaf`, and this daemon would then judge the
-// sibling's configs its own and retract them. It does not, only because
-// `"zendure2mqtt/garage_…"` does not start with `"zendure2mqtt_"`: the two
-// separators differ, so the prefix test fails on the character that follows
-// the root. Note what carries the case on its own — nothing else does. The
+// The `_` in `<root>_` is load-bearing and is not cosmetic. An instance
+// configured with a *nested* root — `zendure2mqtt/garage` while this one runs
+// on `zendure2mqtt` — mints unique_ids like `zendure2mqtt/garage_SN_leaf`, and
+// judging those our own would retract the other instance's configs. That does
+// not happen only because `"zendure2mqtt/garage_…"` does not start with
+// `"zendure2mqtt_"`: the two separators differ, so the prefix test fails on the
+// character that follows the root. Nothing else carries the case: the
 // state-topic half of [Discovery.ownsIdentity] tests `<root>/`, which the
-// nested sibling's topics *do* match, so it would accept; and
+// nested instance's topics *do* match, so it would accept; and
 // [OwnsDeviceConfigTopic] is a second gate only because it is serial-scoped.
-// A refactor that harmonises the two separators to `/`, for tidiness or to
-// match a topic tree, silently opens a live entity-deletion hole —
-// go-homeconnect2mqtt has one from exactly this shape. Change the separator
-// and this predicate needs a different guard first.
+// Harmonising the two separators to `/` would let one instance delete another's
+// entities. Change the separator and this predicate needs a different guard
+// first.
 func (d *Discovery) IsOwnConfig(payload []byte) bool {
 	var body struct {
 		UniqueID   string `json:"unique_id"`
@@ -99,7 +95,7 @@ func (d *Discovery) ownsIdentity(uniqueID, stateTopic string) bool {
 //   - `<base>/<platform>/<unique_id>/config`, the four-segment per-entity
 //     form with no node-id level — what [publisher.ParseConfigTopic] reports
 //     as a non-bundle topic with an empty NodeID — which is what every
-//     release before ADR 0070 phase 5 step 5 published. Its retained configs
+//     release before 0.8.0 published. Its retained configs
 //     outlive the upgrade. [publisher.Runtime.PublishBundle] retracts the ones
 //     that correspond to a component of the new document; the ones that do
 //     not — an entity removed or renamed in some earlier release — can only

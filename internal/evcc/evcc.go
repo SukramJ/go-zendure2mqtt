@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package evcc is this bridge's side of the shared evcc profile — the one
 // MQTT surface go-keba2mqtt, go-mtec2mqtt and go-zendure2mqtt expose for
@@ -9,10 +9,10 @@
 //	<name>/set/<sn>/evcc/<role>/<key>      plain value or {"val": …}
 //
 // A Zendure unit has two roles: `battery` (power, soc, the soc and power
-// limits, batterymode) and `pv` (power, on units with solar inputs). Units and signs are evcc's: W and %,
-// battery power positive while discharging, PV power positive while
-// producing. The units report no energy counters, so the profile's optional
-// `energy` / `returnenergy` keys are not published.
+// limits, batterymode) and `pv` (power, on units with solar inputs). Units and
+// signs are evcc's: W and %, battery power positive while discharging, PV power
+// positive while producing. The bridge knows no energy counter of a unit, so
+// the profile's optional `energy` / `returnenergy` keys are not published.
 //
 // The package is pure: it derives the profile values from a unit's raw
 // properties and plans the property writes of a battery mode. The

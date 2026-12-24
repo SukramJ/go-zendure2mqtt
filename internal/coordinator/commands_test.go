@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package coordinator
 
@@ -153,7 +153,7 @@ func TestSetAppliesTheConventionsConversions(t *testing.T) {
 }
 
 // TestSetIsSubscribedAtQoS1AndIgnoresRetainedAndEmpty pins the router
-// contract openccu-loom ADR 0083 sets for all six projects: the set filter at
+// contract openccu-loom ADR 0083 sets: the set filter at
 // QoS 1 (every release before 0.10.0 subscribed it at QoS 0 with a raw
 // Subscribe), a retained set never runs, and an empty payload is no request.
 func TestSetIsSubscribedAtQoS1AndIgnoresRetainedAndEmpty(t *testing.T) {

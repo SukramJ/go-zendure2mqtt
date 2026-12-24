@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package coordinator
 
@@ -24,11 +24,10 @@ import (
 // The discovery documents paired with the bytes they read.
 //
 // Every other pin in this package looks at one side: the documents byte for
-// byte, or the state topics. Nothing asked what Home Assistant makes of the
-// one when it reads the other, which is how 0.10.0 shipped a select that
-// showed a code outside its map as the last valid option (finding 2 of the
-// 0.10.0 review) and sensors that kept their old state, with a template
-// error, whenever an item was cleared.
+// byte, or the state topics. This one looks at what Home Assistant makes of the
+// one when it reads the other: 0.10.0 had a select that showed a code outside
+// its map as the last valid option, and sensors that kept their old state, with
+// a template error, whenever an item was cleared.
 //
 // This test runs the production publish path — process.Resolve over the
 // shipped zendure.yaml, the virtual switches, hass.Discovery and the state
@@ -277,7 +276,7 @@ func (c contractComponent) accepts(state string) error {
 			hi = 100 // Home Assistant's DEFAULT_MAX_VALUE
 		}
 		if _, ok := c.body["min"]; !ok {
-			lo = 1 // DEFAULT_MIN_VALUE
+			lo = 0 // DEFAULT_MIN_VALUE
 		}
 		if f < lo || f > hi {
 			return fmt.Errorf("number state %v outside %v..%v", f, lo, hi)

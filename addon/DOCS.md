@@ -72,7 +72,7 @@ empty):
 | `zendure2mqtt/<sn>/<group>/<key>/state` | `<name>/status/<sn>/<group>/<key>` |
 | `zendure2mqtt/<sn>/battery/<packSn>/<key>/state` | `<name>/status/<sn>/battery/<packSn>/<key>` |
 | `zendure2mqtt/<sn>/<group>/<key>/set` | `<name>/set/<sn>/<group>/<key>` |
-| `zendure2mqtt/bridge/status` (`online`/`offline`) | `<name>/connected` (`0` stopped, `1` no device reachable, `2` operational) |
+| `zendure2mqtt/bridge/status` (`online`/`offline`) | `<name>/connected` (`0` stopped, `1` no device reachable or no cloud session, `2` operational) |
 | — | `<name>/status/<sn>/online` (`true`/`false`), `<name>/info` |
 
 Every status value is a JSON object, `{"val": 50.39, "ts": …, "lc": …}`:

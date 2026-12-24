@@ -3,7 +3,7 @@
 This add-on runs the [go-zendure2mqtt](https://github.com/SukramJ/go-zendure2mqtt)
 daemon inside Home Assistant. It bridges Zendure devices (e.g. the SolarFlow
 2400 AC) to MQTT — locally over the device's on-board HTTP API (zenSDK) or via
-the Zendure cloud — with Home Assistant MQTT discovery and a read-only
+the Zendure cloud — with Home Assistant MQTT discovery and a
 diagnostic web UI.
 
 ## Installation
@@ -27,8 +27,8 @@ diagnostic web UI.
 
 After starting, open the add-on's **Web UI** (the side-panel icon, or the
 **Open Web UI** button). It is served through Home Assistant Ingress — no port
-needs to be exposed — and shows a live, read-only snapshot of every device's
-values plus bridge/MQTT health.
+needs to be exposed — and shows every device's live values and the
+bridge/MQTT health, and a control list that writes the unit's settings.
 
 ## Images
 

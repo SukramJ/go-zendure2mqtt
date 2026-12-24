@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package harender_test
 
@@ -19,34 +19,20 @@ import (
 	"github.com/SukramJ/go-zendure2mqtt/internal/zendure/model"
 )
 
-// The whole-fleet byte-equality proof lives in internal/coordinator, beside
-// the pins it compares against. What is left here is the handful of
-// statements that proof cannot make: the cases the shipped catalog does not
-// reach, and the one divergence from production that this package knowingly
-// carries.
+// The pins over the whole fleet live in internal/coordinator. What is here are
+// the cases the shipped catalog does not reach.
 
-// TestSelectWithNoValueMapDivergesFromProduction records the one place where
-// the library's rendering of this bridge's model is NOT byte-identical to
-// what internal/hass publishes.
+// TestSelectWithNoValueMapHasNoOptionsKey records what a select entry without a
+// value_map renders to: no `options` key at all, because the shared
+// Component.Options is `omitempty`.
 //
-// A select entry whose value_map is empty: production writes
-// `"options": []` unconditionally (Discovery.config's select case assigns
-// Entry.Options, which returns an empty slice), while the shared
-// Component.Options is `omitempty`, so the library drops the key entirely.
+// Home Assistant requires `options` for a select (mqtt/select.py), so such an
+// entity would not appear there.
 //
 // Unreachable with the shipped zendure.yaml — both selects, acMode and
-// smartMode, carry value maps — which is exactly why it is asserted rather
-// than left to be discovered. zendure.yaml is the documented extension point,
-// so a select added without a value_map is a data change nobody would review
-// as a payload change, and the divergence would then land in a step whose
-// changelog says the payload is unchanged.
-//
-// Neither answer is better on the wire: Home Assistant reads an empty
-// `options` list as a select with no options, and an absent one as the same
-// thing, and a select with no options is a defect either way. So this is
-// recorded, not fixed: fixing it would change a published payload inside a
-// step whose whole purpose is to prove one is unchanged.
-func TestSelectWithNoValueMapDivergesFromProduction(t *testing.T) {
+// smartMode, carry value maps — which is why it is asserted here: zendure.yaml
+// is the documented extension point.
+func TestSelectWithNoValueMapHasNoOptionsKey(t *testing.T) {
 	r := renderer(t, "en")
 	entry := catalog.Entry{
 		Property: "someMode", Topic: "some_mode", Group: "config",
@@ -74,16 +60,15 @@ func TestSelectWithNoValueMapDivergesFromProduction(t *testing.T) {
 	if got := string(raw); strings.Contains(got, `"options"`) {
 		t.Errorf("the library emitted an options key for a select with no value map: %s", got)
 	}
-	// Production's answer, for the record: an empty list.
+	// The catalog's own answer is an empty list.
 	if got := entry.Options("en"); got == nil || len(got) != 0 {
-		t.Errorf("Entry.Options = %v, want a non-nil empty slice (this is the half that renders as `[]`)", got)
+		t.Errorf("Entry.Options = %v, want a non-nil empty slice", got)
 	}
 }
 
-// TestPointsWithoutAnEntryMintNoEntity pins the skip rule, which is the
-// production one: a device property with no catalog entry, or an entry with
-// no platform, is published as a state topic and gets no Home Assistant
-// entity.
+// TestPointsWithoutAnEntryMintNoEntity pins the skip rule: a device property
+// with no catalog entry, or an entry with no platform, is published as a state
+// topic and gets no Home Assistant entity.
 //
 // It is what makes the pinned state-topic list 30 entries long for 29
 // entities — the pack's softVersion has no catalog entry — and a renderer
@@ -349,8 +334,7 @@ func TestDeviceBlocksCarryTheInstalledIdentifiers(t *testing.T) {
 		t.Errorf("pack sw_version = %q, want %q", got, want)
 	}
 	// A cloud-reached device has no Address by construction, so it gets no
-	// configuration_url — which is correct, and is also the shape F1 makes
-	// permanent for a local device whose first report arrived without one.
+	// configuration_url.
 	if got := r.Device(source.Device{SN: "X"}, nil, "").ConfigURL; got != "" {
 		t.Errorf("a device with no address got configuration_url %q", got)
 	}

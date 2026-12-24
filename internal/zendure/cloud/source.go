@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package cloud
 
@@ -200,8 +200,9 @@ func (b *Backend) Devices() []source.Device {
 }
 
 // Run logs in, opens the cloud MQTT/TLS session and streams telemetry to
-// onReading until ctx is cancelled. A login or connect failure is logged and
-// the backend stays idle (non-fatal) so the output broker keeps running.
+// onReading until ctx is cancelled. A failed login or connect is logged and
+// tried again; without a token the backend stays idle. Neither ends Run, so the
+// output broker keeps running.
 func (b *Backend) Run(ctx context.Context, onReading source.Handler) error {
 	if b.token == "" {
 		b.logger.Warn("cloud.token_missing",
@@ -312,8 +313,8 @@ func (b *Backend) connectLoop(ctx context.Context, client *mqtt.TCPClient) {
 	}
 }
 
-// subscribeAll (re)subscribes to every device's topic tree. Both the `iot/`
-// and bare-prefix forms are subscribed, matching the Zendure cloud.
+// subscribeAll (re)subscribes to every device's topic tree, in both forms
+// [Backend.handleMessage] reads: with the `iot/` prefix and without.
 func (b *Backend) subscribeAll(ctx context.Context) {
 	b.mu.RLock()
 	client := b.client

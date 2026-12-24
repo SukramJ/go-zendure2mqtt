@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package config holds the daemon's runtime settings.
 //
@@ -45,8 +45,7 @@ const (
 	ConnectionCloud = "cloud"
 )
 
-// LocalDevice is one statically configured local device. mDNS discovery
-// (a later milestone) populates the same shape automatically.
+// LocalDevice is one statically configured local device.
 type LocalDevice struct {
 	SN   string `yaml:"SN"`
 	Host string `yaml:"HOST"`
@@ -149,7 +148,7 @@ type Config struct {
 	// battery locked. 0 (the default) switches the fallback off.
 	EVCCBatteryModeTimeout int `yaml:"EVCC_BATTERYMODE_TIMEOUT"`
 
-	// --- Diagnostic web UI (optional; milestone M2) ---
+	// --- Diagnostic web UI (optional) ---
 	WebEnable   bool   `yaml:"WEB_ENABLE"`
 	WebBind     string `yaml:"WEB_BIND"`
 	WebUser     string `yaml:"WEB_USER"`

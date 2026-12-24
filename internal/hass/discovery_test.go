@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package hass
 
@@ -125,12 +125,11 @@ func TestIsOwnConfig(t *testing.T) {
 			`{"device":{"identifiers":["zigbee2mqtt_lamp"]},"components":{"a":{"unique_id":"zigbee2mqtt_lamp_x","state_topic":"zigbee2mqtt/lamp/x"}}}`,
 			false,
 		},
-		// A sibling instance on a NESTED root, which is the shape that
-		// breaks this predicate in a sibling project. Its unique_ids read
-		// "zendure/garage_HOA9_x" and its state topics "zendure/garage/…" —
-		// so the state-topic half (`<root>/`) accepts, and only the `_`
-		// separator on the unique_id half rejects. Retracting these would
-		// delete another running bridge's entities.
+		// An instance on a NESTED root. Its unique_ids read
+		// "zendure/garage_HOA9_x" and its state topics "zendure/garage/…" — so
+		// the state-topic half (`<root>/`) accepts, and only the `_` separator
+		// on the unique_id half rejects. Retracting these would delete another
+		// running bridge's entities.
 		{"per-entity nested sibling root", `{"unique_id":"zendure/garage_HOA9_x","state_topic":"zendure/garage/HOA9/now/x/state"}`, false},
 		{
 			"document nested sibling root",
@@ -181,8 +180,6 @@ func TestIsOwnConfigAcrossTheNameChange(t *testing.T) {
 // PublishBundle retracts the per-entity configs that correspond to a component
 // of the new document, but a config left behind by an entity removed in some
 // earlier release corresponds to nothing and can only be found by a sweep.
-// ADR 0070 requires the first start to clear them so users are not left with
-// duplicate ghost entities.
 func TestOwnsDeviceConfigTopicCoversBothForms(t *testing.T) {
 	const root, sn = "zendure", "HOA1"
 	cases := []struct {
@@ -291,10 +288,8 @@ func TestPublishReturnsTheDocumentTopicSet(t *testing.T) {
 	}
 }
 
-// TestAnOwnerWithNoEntityPublishesNothing guards the one payload this daemon
-// must never write by accident. A device document with an empty `components`
-// map is not "a device with no entities" to Home Assistant — it is the
-// instruction to remove every entity of that device.
+// TestAnOwnerWithNoEntityPublishesNothing: an owner whose points mint no entity
+// gets no document, not one with an empty `components` map.
 func TestAnOwnerWithNoEntityPublishesNothing(t *testing.T) {
 	pub := &stubPub{}
 	d := newDisc(pub)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package discovery implements a tiny, dependency-free multicast-DNS
 // browser used to find Zendure devices that advertise the zenSDK service

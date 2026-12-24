@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package coordinator
 
@@ -64,13 +64,12 @@ func (b *brokerClient) wipe() {
 	b.retained = map[string][]byte{}
 }
 
-// TestDeviceDocumentsAreRepublishedAfterABrokerLostItsStore pins finding 3
-// of the 0.10.0 review. The documents are retained and were written once per
-// process: the sent gate in internal/hass reopened only on Home Assistant's
-// birth message. A broker restarted without persistence comes back empty,
-// Home Assistant — still running — keeps its entities and sends a birth this
-// daemon may well miss (it races the resubscribe), and its next restart then
-// finds no document at all.
+// TestDeviceDocumentsAreRepublishedAfterABrokerLostItsStore: the documents are
+// retained and, up to 0.10.0, were written once per process; the sent gate in
+// internal/hass reopened only on Home Assistant's birth message. A broker
+// restarted without persistence comes back empty, Home Assistant — still
+// running — keeps its entities and sends a birth this daemon may well miss (it
+// races the resubscribe), and its next restart then finds no document at all.
 //
 // Every (re)connect now republishes them from each device's latest report,
 // through PublishBundle — so the per-entity retractions still precede each
@@ -142,10 +141,10 @@ func TestDeviceDocumentsAreRepublishedAfterABrokerLostItsStore(t *testing.T) {
 	}
 }
 
-// TestReconnectPublishesTheCurrentOnlineNotTheCachedOne pins finding 5b. The
-// state plane's cache holds the last value that reached the broker; a device
-// that stopped answering while the broker was unreachable failed to publish
-// `false`, so replaying the cache restored `true` for a device that was gone.
+// TestReconnectPublishesTheCurrentOnlineNotTheCachedOne: the state plane's
+// cache holds the last value that reached the broker; a device that stopped
+// answering while the broker was unreachable failed to publish `false`, so
+// replaying the cache alone would restore `true` for a device that is gone.
 func TestReconnectPublishesTheCurrentOnlineNotTheCachedOne(t *testing.T) {
 	coord, pub := newReconnectRig(t, nil)
 	dev := goldenUnit()

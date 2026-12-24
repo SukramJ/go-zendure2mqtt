@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package coordinator is the transport-neutral core: it consumes readings
 // from a [source.Backend], resolves them through the catalog, publishes
@@ -180,15 +180,14 @@ func New(deps Deps) *Coordinator {
 		lastDiscSig: map[string]string{},
 	}
 	// QoS 1 — the library's default, stated by leaving it unset — and
-	// retained commands dropped, as ADR 0083 asks of all six projects.
+	// retained commands dropped, as openccu-loom ADR 0083 asks.
 	// Every release before 0.10.0 subscribed at QoS 0 with a raw Subscribe
 	// that ran a retained /set on every reconnect.
 	c.commands = publisher.NewCommandRouter(tr, publisher.CommandConfig{
 		// Run's shutdown drains the commands already accepted, bounded so a
-		// device that does not answer cannot hold the shutdown. Since
-		// go-hamqtt v0.42.0 (decision 74) that bound is the router's own
-		// budget, not Stop's context, so it is stated here, as the library's
-		// default (5 s, owner decision L2-3), and Run gives Stop the same.
+		// device that does not answer cannot hold the shutdown. The bound is
+		// the router's own budget, not Stop's context, so it is stated here, as
+		// the library's default (5 s), and Run gives Stop the same.
 		StopDrain: commandStopDrain,
 		Logger:    logger,
 	})
@@ -230,15 +229,11 @@ func (c *Coordinator) Commands() *publisher.CommandRouter { return c.commands }
 // Exported because the composition root needs the same string for
 // [publisher.StateConfig.CommandFilters], which refuses a state publish that
 // would land inside this process's own command subscription and be echoed
-// straight back into [Coordinator.handleSet]. One formula, two readers: the
-// library's own guard exists because consumers wrote the filter twice and the
-// copies drifted.
+// straight back into [Coordinator.handleSet].
 //
-// Note what it does not cover, unchanged: a six-level pack set item
-// (`<name>/set/<sn>/battery/<packSN>/<leaf>`) does not match it, so a
-// writable pack property would publish an unroutable command_topic — F3 of
-// the ADR 0070 phase-5 measurement, latent because 0 of the 7 pack properties
-// is writable, and deliberately left as-is here.
+// A six-level pack set item (`<name>/set/<sn>/battery/<packSN>/<leaf>`) does
+// not match it, so a writable pack property would publish a command_topic
+// nobody routes. None of the pack properties of zendure.yaml is writable.
 func CommandFilter(name string) string { return Layout(name).CommandFilter() }
 
 // EVCCCommandFilter is the MQTT filter of the evcc profile's commands,
@@ -250,23 +245,18 @@ func EVCCCommandFilter(name string) string { return Layout(name).EVCCCommandFilt
 // HARuntimeConfig is the [publisher.Config] this daemon's Home Assistant
 // plane runs on, in ONE place.
 //
-// It exists because the composition root and the test fixtures each spelled
-// it out, and the spellings were compared by nothing. A mutation pass found
-// the consequence: deleting
-// [publisher.Config.LegacyEntityTopics] from the composition root was caught
-// by no test at all, because every test went on exercising a fixture runtime
-// that still carried it. The fixture's own comment even named a compensating
-// pin — for the QoS. There was none for this field.
+// The composition root and the test fixtures both build their runtime from it,
+// so a test cannot go on exercising a statement the daemon has lost,
+// [publisher.Config.LegacyEntityTopics] above all.
 //
-// That field is not a detail. Omitting it makes the library retract its
-// default five-segment per-entity form, which this fleet has never used, so
-// the retraction clears nothing; the device document is then published into a
-// tree still holding all 29 per-entity configs, Home Assistant refuses it
-// with a single `WARNING [mqtt.entity] Received a conflicting MQTT discovery
-// message` line in its own log, and no entity appears. Nothing on the wire is
-// an error and nothing in this daemon's log is either. PR #41 measured
-// [publisher.LegacyTopicByUniqueID] against the pinned fleet: 29 of 29 exact,
-// versus 0 of 29 for LegacyTopicByObjectID and 0 of 29 for the default.
+// Omitting that field makes the library retract its default five-segment
+// per-entity form, which this fleet has never used, so the retraction clears
+// nothing; the device document is then published into a tree still holding all
+// 29 per-entity configs, Home Assistant refuses it with a single `WARNING
+// [mqtt.entity] Received a conflicting MQTT discovery message` line in its own
+// log, and no entity appears. Nothing on the wire is an error and nothing in
+// this daemon's log is either. [publisher.LegacyTopicByUniqueID] renders the
+// topic of all 29 (TestLegacyTopicFormIsKeyedOnUniqueID).
 //
 // Stating a form *replaces* the library's default rather than adding to it,
 // which is what makes the line sufficient and not merely helpful.
@@ -286,10 +276,10 @@ func EVCCCommandFilter(name string) string { return Layout(name).EVCCCommandFilt
 func HARuntimeConfig(cfg *config.Config, logger *slog.Logger) publisher.Config {
 	return publisher.Config{
 		Prefix: cfg.HASSBaseTopic,
-		// Empty is go-hamqtt's default, homeassistant/status: Home
-		// Assistant's default birth topic whatever the discovery prefix
-		// (go-hamqtt decision 72). HASS_BIRTH_TOPIC only when the operator
-		// changed it in the MQTT integration. WatchBirth listens on it.
+		// Empty is go-hamqtt's default, homeassistant/status: Home Assistant's
+		// default birth topic whatever the discovery prefix. HASS_BIRTH_TOPIC
+		// only when the operator changed it in the MQTT integration. WatchBirth
+		// listens on it.
 		BirthTopic:         cfg.HASSBirthTopic,
 		Layout:             Layout(cfg.MQTTTopic),
 		QoS:                publisher.QoSAtMostOnce,
@@ -303,11 +293,10 @@ func HARuntimeConfig(cfg *config.Config, logger *slog.Logger) publisher.Config {
 // consumer's own assertion"; this is the consumer making it.
 //
 // Derived from [HARuntimeConfig] by building a throwaway runtime over a
-// transport that does nothing, rather than written out as a literal — because
-// a literal here would be the fifth spelling of the same statement and would
-// drift from the thing it guards exactly as the fixture drifted from the
-// composition root. That the form it resolves to is the one this fleet's 29
-// retained configs are actually on is asserted separately, against the pins.
+// transport that does nothing, rather than written out as a literal, which
+// would be a second statement free to drift from the first. That the form it
+// resolves to is the one this fleet's 29 retained configs are actually on is
+// asserted separately, against the pins.
 func wantLegacyForms() []string {
 	probe := publisher.New(nopTransport{}, HARuntimeConfig(&config.Config{MQTTTopic: config.TopicRoot}, slog.New(slog.DiscardHandler)))
 	defer probe.Close()
@@ -325,8 +314,7 @@ func (nopTransport) Subscribe(context.Context, string, byte, publisher.Handler) 
 func (nopTransport) Unsubscribe(context.Context, string) error { return nil }
 
 // HAStateConfig is the [publisher.StateConfig] this daemon's state plane runs
-// on, in ONE place, for the same reason as [HARuntimeConfig]: the composition
-// root and the test fixture each spelled it out and nothing compared them.
+// on, in ONE place, for the same reason as [HARuntimeConfig].
 //
 // Both QoS fields are stated, and the second one is why this function exists
 // rather than a literal at each site.
@@ -390,19 +378,15 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		_ = c.commands.Stop(stopCtx)
 	}()
 
-	// Home Assistant's own birth message. Discovery configs are retained, so
-	// an HA restart is survived without this — but a broker restarted without
-	// persistence, or one whose retained store is cleared, leaves Home
-	// Assistant with no entities at all until this daemon is restarted, and
-	// nothing in the logs says so. That was F6 of the ADR 0070 phase-5
-	// measurement: all four of this bridge's Subscribe sites were accounted
-	// for and none was <hass_base>/status.
+	// Home Assistant's own birth message. Discovery configs are retained, so an
+	// HA restart is survived without this — but when a broker's retained store
+	// is cleared, Home Assistant would have no entities after its next restart
+	// until this daemon is restarted, and nothing in the logs would say so.
 	//
 	// WatchBirth replays the configs this runtime declared on the rising edge
-	// of that message, off the read loop — the replay is one blocking
-	// retained publish per config, each waiting on an acknowledgement only
-	// the read loop could deliver, so doing it inline would self-deadlock.
-	// Only with discovery enabled: there is nothing to replay otherwise.
+	// of that message, off the read loop, which one blocking publish per config
+	// must not hold up. Only with discovery enabled: there is nothing to replay
+	// otherwise.
 	if c.deps.HASS != nil {
 		if err := c.watchBirth(ctx); err != nil {
 			c.logger.Warn("coordinator.birth_subscribe_failed", slog.String("err", err.Error()))
@@ -496,15 +480,15 @@ func (c *Coordinator) PublishOnline(ctx context.Context) {
 	// entities do not appear. Measured on this fleet at 22 of 29
 	// (TestRetractionsAreReSentAfterAReconnect).
 	//
-	// Reset rather than a rebuilt Runtime — the shape three sibling bridges
-	// adopted and the one the library recommends — because Declared() is
-	// load-bearing here: sweepOrphans subtracts it from what a window
-	// judged, and it is what keeps a second device's documents, and this
-	// device's own while a report is transiently shrunken, from being
-	// retracted as orphans. A rebuilt runtime starts with that set empty.
-	// Reset clears exactly the per-connection half (the superseded memo and
-	// the payload dedup gate) and keeps Declared and Claimed, which are
-	// statements about the process rather than about a connection.
+	// Reset rather than a rebuilt Runtime, which is the shape the library
+	// recommends, because Declared() is load-bearing here: sweepOrphans
+	// subtracts it from what a window judged, and it is what keeps a second
+	// device's documents, and this device's own while a report is transiently
+	// shrunken, from being retracted as orphans. A rebuilt runtime starts with
+	// that set empty. Reset clears exactly the per-connection half (the
+	// superseded memo and the payload dedup gate) and keeps Declared and
+	// Claimed, which are statements about the process rather than about a
+	// connection.
 	c.deps.HARuntime.Reset()
 
 	if err := c.deps.HARuntime.AnnounceOnline(ctx); err != nil {
@@ -816,12 +800,11 @@ func (c *Coordinator) reconcileOrphans(ctx context.Context, sn string, published
 //
 // Report-only, and then retracted by this caller, deliberately. The library's
 // retracting pass judges a topic on [publisher.SweepRequest.Owns] alone, which
-// sees the parsed topic and nothing else — and this daemon's ownership rule
-// has always been the stronger one: the retained *payload* must carry a
-// unique_id in this bridge's namespace and a state topic under its MQTT root.
-// A pass that retracted on the topic namespace alone would be a widening of
-// what this daemon is willing to delete from a shared discovery tree, inside
-// a step whose whole claim is that nothing changed.
+// sees the parsed topic and nothing else — and this daemon's ownership rule is
+// the stronger one: the retained *payload* must carry a unique_id in this
+// bridge's namespace and a state topic under its MQTT root. A pass that
+// retracted on the topic namespace alone would widen what this daemon is
+// willing to delete from a shared discovery tree.
 //
 // What the library does own here is everything that was hard: one snapshot
 // window at a time per runtime (two windows on one filter leave the second

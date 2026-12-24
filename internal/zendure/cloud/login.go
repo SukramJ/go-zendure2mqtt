@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors. Portions derived from zendure-ha, Copyright 2024 peteS-UK, MIT.
 
 // Package cloud implements the Zendure cloud transport.
 //
-// The flow mirrors the Zendure Home Assistant integration: the operator
-// pastes an "app token" obtained from the Zendure app; it base64-decodes
-// to "<api_url>.<appKey>". A signed POST to {api_url}/api/ha/deviceList
-// returns the device list and the cloud MQTT broker credentials. Those
-// credentials are then used for the MQTT telemetry/control stream (wired
-// in a later milestone).
+// The login follows Zendure's Home Assistant integration (zendure-ha): the
+// operator pastes an "app token" obtained from the Zendure app; it
+// base64-decodes to "<api_url>.<appKey>". A signed POST to
+// {api_url}/api/ha/deviceList returns the device list and the cloud MQTT broker
+// credentials, which [Backend] uses for the telemetry and control stream.
 package cloud
 
 import (
@@ -29,8 +28,7 @@ import (
 	"time"
 )
 
-// Cloud sign constants, matching the Zendure HA integration's request
-// scheme. The HA app key and client id are fixed app-side values.
+// Cloud sign constants, those of zendure-ha: its signing key and client id.
 const (
 	haKey    = "C*dafwArEOXK"
 	clientID = "zenHa"

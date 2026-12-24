@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package local
 
@@ -14,8 +14,7 @@ import (
 	"github.com/SukramJ/go-zendure2mqtt/internal/zendure/model"
 )
 
-// DeviceConfig is one statically configured local device. (mDNS discovery
-// will populate the same shape automatically in a later milestone.)
+// DeviceConfig is one statically configured local device.
 type DeviceConfig struct {
 	SN         string
 	Host       string

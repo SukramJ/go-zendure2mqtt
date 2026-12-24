@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package catalog is the declarative property map: it turns raw Zendure
 // property keys (electricLevel, acMode, inputLimit, …) into MQTT topics

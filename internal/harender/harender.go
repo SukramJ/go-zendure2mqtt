@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package harender renders this bridge's Home Assistant entities through the
 // shared go-hamqtt model.
 //
-// It began as step 2 of ADR 0070 phase 5 — the phase-5 pilot measurement of
-// 2026-09-12, §7.2 — where it ran in parallel with internal/hass and
-// published nothing: the whole migration rested on the claim that the shared
-// library can reproduce what this bridge already publishes, and that claim
-// was derived from reading the library rather than from running it. It came
-// out byte-exact, 29 of 29 entities, and the pins in internal/coordinator are
-// that result.
-//
-// Step 5 made it the production renderer. It is now the only thing that
-// describes this bridge's fleet to Home Assistant: [Renderer.Bundle] renders
-// the one retained device document per device that replaced the 29 retained
-// per-entity configs, and internal/hass publishes it. Nothing here publishes
-// — there is still no MQTT client, no runtime and no Publisher in this
-// package; it turns a [source.Device] plus a [model.Report] plus the
-// [process.Point]s the daemon already resolves into a [hamodel.Device], a set
-// of [hamodel.Entity] values, a [discovery.Context] and a
-// [discovery.Bundle].
+// It is the only thing that describes this bridge's fleet to Home Assistant:
+// [Renderer.Bundle] renders the one retained device document per device that
+// replaced the 29 per-entity configs of the releases before 0.8.0, and
+// internal/hass publishes it. Nothing here publishes — there is no MQTT client,
+// no runtime and no Publisher in this package; it turns a [source.Device] plus
+// a [model.Report] plus the [process.Point]s the daemon already resolves into a
+// [hamodel.Device], a set of [hamodel.Entity] values, a [discovery.Context] and
+// a [discovery.Bundle].
 //
 // # What is deliberately preserved rather than improved
 //
@@ -34,11 +25,11 @@
 // topic in 0.10.0 and kept every identity, which is why the two roots are
 // separate fields.
 //
-// And the slug is not swapped. [hass.EntityObjectID] stays the source of
-// every entity-id seed even though the library's topic.Slug is the better
-// function, because two of the seeds it produces are pinned defects (F8's
-// pack-serial collision and a dropped "é") and a pinned defect is one whose
-// later fix can be seen.
+// And the slug is not swapped. [hass.EntityObjectID] stays the source of every
+// entity-id seed rather than the library's topic.Slug: another seed names every
+// entity of a new install differently. Two of its seeds lose something — two
+// pack serials that differ only in `-` and `_` share one, and an "é" is dropped
+// — and both are pinned, so a later fix can be seen.
 //
 // # The topic convention
 //
@@ -65,7 +56,7 @@ import (
 	"github.com/SukramJ/go-zendure2mqtt/internal/zendure/model"
 )
 
-// Manufacturer is the device block's manufacturer, as published today.
+// Manufacturer is the device block's manufacturer.
 const Manufacturer = "Zendure"
 
 // PackModel is the model string every battery sub-device carries.
@@ -167,9 +158,8 @@ func (l Layout) Online(sn string) string {
 // `<name>/set/+/+/+` (`<sn>/<group>/<topic>`).
 //
 // Spelled from the name rather than through Set, which would make the `+`
-// levels topic-safe. A battery pack's six-level set item matches it not,
-// exactly as the old five-level filter did not — F3 of the ADR 0070 phase-5
-// measurement, latent because none of the pack properties is writable.
+// levels topic-safe. A battery pack's six-level set item does not match it;
+// none of the pack properties is writable.
 func (l Layout) CommandFilter() string {
 	return l.Name() + "/" + topic.FunctionSet + "/+/+/+"
 }
@@ -203,7 +193,7 @@ type Renderer struct {
 	Topics Layout
 	// IdentityRoot namespaces every unique_id and device identifier,
 	// config.Config.IdentityRoot: the pre-0.10.0 topic root. Changing it
-	// orphans every entity (F2), which is why it is not the topic name.
+	// orphans every entity, which is why it is not the topic name.
 	IdentityRoot string
 	// Lang is the display language, config.Language.
 	Lang string
@@ -220,11 +210,9 @@ func (r Renderer) Context() Context {
 		StdContext: discovery.StdContext{
 			Layout: r.Layout(),
 			// Namespace is deliberately empty. StdContext.UniqueID is
-			// overridden and never consulted, and filling this with the
-			// identity root would contradict the library's own rule that a
-			// unique-id namespace "must be a constant of the bridge, never
-			// configurable" — which this bridge breaks (F2) and which this
-			// package must not appear to endorse.
+			// overridden and never consulted, and the library wants a namespace
+			// that is a constant of the bridge, which the identity root is not:
+			// MQTT_TOPIC sets it.
 			Namespace: "",
 			Lang:      r.Lang,
 			// {"val","ts","lc"}: value_template reads value_json.val, the
@@ -280,8 +268,8 @@ func (r Renderer) Device(dev source.Device, report *model.Report, packSN string)
 // Entity builds the shared-model entity for one resolved point, or reports
 // false for a point that mints no Home Assistant entity.
 //
-// The skip rule is the production one: a point with no catalog entry, or an
-// entry with no platform, is published as a state topic and nothing else.
+// A point with no catalog entry, or an entry with no platform, is published as
+// a state topic and nothing else.
 func (r Renderer) Entity(dev source.Device, p process.Point) (*Entity, bool) {
 	if p.Entry == nil || p.Entry.Platform == "" {
 		return nil, false
@@ -317,11 +305,10 @@ func (r Renderer) Entity(dev source.Device, p process.Point) (*Entity, bool) {
 		},
 	}
 
-	// Each projection below is gated to the platform the production payload
-	// gates it to. The library gates most of them again against Home
-	// Assistant's own schema, so an ungated projection would mostly be
-	// harmless — but "mostly" is how a key ends up on a platform that drops
-	// it in silence, and the pins would then agree with the wrong thing.
+	// Each projection below is gated to its platform. The library gates most of
+	// them again against Home Assistant's own schema, so an ungated projection
+	// would mostly be harmless — but "mostly" is how a key ends up on a
+	// platform that drops it in silence.
 	switch platform {
 	case hacatalog.PlatformSensor:
 		if enum := Enum(e); enum != nil {
@@ -343,18 +330,12 @@ func (r Renderer) Entity(dev source.Device, p process.Point) (*Entity, bool) {
 		desc.Options = Enum(e)
 		desc.ValueTemplate = EnumValueTemplate(desc.Options, r.Lang)
 	default:
-		// The catalog loader accepts exactly five platforms. Three are
-		// answered above and switch is answered in [Entity.BuildDiscovery],
-		// where its payload_on/payload_off belong. The fifth is
-		// binary_sensor, which the loader admits and the documentation
-		// offers while Discovery.config has no
-		// case for it — F7 of the phase-5 measurement: the entity would be
-		// published with a raw numeric state and no payload_on/payload_off
-		// to interpret it. 0 of 27 catalog entries use it, so this is a trap
-		// for the next person editing zendure.yaml rather than a live defect,
-		// and reproducing production means reproducing the gap: adding the
-		// two keys here would be a payload change inside the one step whose
-		// purpose is to prove there is none.
+		// The catalog loader accepts exactly five platforms. Three are answered
+		// above and switch is answered in [Entity.BuildDiscovery], where its
+		// payload_on/payload_off belong. The fifth, binary_sensor, is not
+		// answered: such an entity would be published with a raw numeric state
+		// and no payload_on/payload_off to interpret it. None of the 27 catalog
+		// entries uses it.
 	}
 
 	return &Entity{
@@ -379,10 +360,10 @@ func (r Renderer) Entities(dev source.Device, points []process.Point) []*Entity 
 	return out
 }
 
-// sensorStateClass is the production rule, verbatim: an energy sensor
-// accumulates, anything else carrying a unit is a measurement, and a unitless
-// sensor gets no state class. Getting this wrong corrupts long-term
-// statistics irreversibly, which is why it is not guessed from the unit alone.
+// sensorStateClass: an energy sensor accumulates, anything else carrying a unit
+// is a measurement, and a unitless sensor gets no state class. A wrong one
+// falsifies the long-term statistics, which is why it is not guessed from the
+// unit alone.
 func sensorStateClass(deviceClass, unit string) hacatalog.StateClass {
 	switch {
 	case deviceClass == "energy":
@@ -539,12 +520,11 @@ type identified interface {
 // UniqueID returns the entity's frozen unique_id.
 //
 // The library's own default is StdContext.UniqueID, which slugs the device
-// identity — and slugging case-folds, so "zendure2mqtt_SF2400AC0012345_…"
-// would come back as "zendure2mqtt_sf2400ac0012345_…". Home Assistant has no
-// unique-id migration path of any kind, so that single character-case change
-// is 29 entities losing their history, their area and every automation that
-// names them. It is the specific hazard the phase-5 measurement told this
-// step to watch for.
+// identity — and slugging case-folds, so "zendure2mqtt_SF2400AC0012345_…" would
+// come back as "zendure2mqtt_sf2400ac0012345_…". Home Assistant has no
+// unique-id migration path of any kind, so that character-case change is 29
+// entities losing their history, their area and every automation that names
+// them.
 //
 // An entity that carries no frozen identity gets the empty string rather than
 // a computed one, and Validate then reports the missing unique_id. Falling
@@ -602,13 +582,11 @@ func (c Context) Availability(_ *hamodel.Device, e hamodel.Entity) []discovery.A
 //
 // It is the device identifier verbatim — the same string the device block's
 // identifiers carry, "zendure2mqtt_<sn>" for a unit and
-// "zendure2mqtt_<sn>_pack_<packSN>" for a battery pack — and choosing it was
-// the one free decision ADR 0070 phase 5 step 5 had to make. The node id is a
-// topic segment this fleet has never had: the per-entity configs it replaces
-// are keyed on the unique_id and carry no node-id level, so there is no
-// installed spelling to preserve. Home Assistant keys its *device* registry
-// on `identifiers`, not on the node id, so nothing in the registry depends on
-// the choice.
+// "zendure2mqtt_<sn>_pack_<packSN>" for a battery pack. The per-entity configs
+// of the releases before 0.8.0 were keyed on the unique_id and carried no
+// node-id level, so there was no installed spelling to preserve. Home Assistant
+// keys its *device* registry on `identifiers`, not on the node id, so nothing
+// in the registry depends on the choice.
 //
 // Three properties are required of it and the device identifier has all
 // three. It is stable across restarts, because it is derived from the serial
@@ -623,15 +601,11 @@ func (c Context) Availability(_ *hamodel.Device, e hamodel.Entity) []discovery.A
 //
 // It is deliberately NOT slugged. The library's own default node id runs the
 // device identity through topic.Slug, which case-folds, so this fleet's
-// "zendure2mqtt_SF2400AC0012345" would become
-// "zendure2mqtt_sf2400ac0012345" — the same case-fold the measurement flagged
-// against unique_id. Here it would merely be ugly rather than destructive,
-// since nothing keys on it, but it would also disagree with every other
-// appearance of the serial in this bridge's tree: the status items come from
-// process.Item, whose serial is verbatim, and so are the identifiers.
-// One spelling of a serial, everywhere. Note also that topic.Slug and the
-// topic.Safe this bridge's own tree uses disagree — one more reason to take
-// neither and keep the identifier.
+// "zendure2mqtt_SF2400AC0012345" would become "zendure2mqtt_sf2400ac0012345".
+// Nothing keys on it, but it would disagree with every other appearance of the
+// serial in this bridge's tree: the status items come from process.Item, whose
+// serial is verbatim, and so are the identifiers. One spelling of a serial,
+// everywhere.
 func (Context) NodeID(dev *hamodel.Device) string {
 	if dev == nil {
 		return ""
@@ -670,10 +644,10 @@ func Origin() discovery.Origin { return discovery.Origin{Name: OriginName} }
 // with its own node id and its own retained document — which is why this
 // takes one packSN rather than rendering the hierarchy in one call.
 //
-// It returns nil without an error when the device mints no entity at all. A
-// document with an empty `components` map is not a device with no entities,
-// it is a document Home Assistant reads as "remove every entity of this
-// device", and this bridge must never publish one by accident.
+// It returns nil without an error when the device mints no entity at all: Home
+// Assistant accepts a document with an empty `components` map and does nothing
+// with it (mqtt/schemas.py DEVICE_DISCOVERY_SCHEMA, mqtt/discovery.py), so
+// there is nothing to publish.
 func (r Renderer) Bundle(
 	dev source.Device,
 	report *model.Report,

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-zendure2mqtt Authors.
 # Home Assistant add-on Dockerfile (local-build FALLBACK path).
 #
 # PREFERRED PATH: do not build this file at all. Instead let the Supervisor
@@ -24,7 +25,7 @@
 
 # BUILD_FROM (the per-arch HA base image) is consumed by the runtime stage's
 # `FROM ${BUILD_FROM}`. An ARG used in a FROM must be declared before the first
-# FROM to be a global build arg. The Supervisor (and addon-image.yml) supply it.
+# FROM to be a global build arg. addon-image.yml passes it per arch.
 ARG BUILD_FROM
 
 # ---------- Stage 1: build the Go binary ----------
@@ -58,6 +59,8 @@ FROM ${BUILD_FROM}
 # /app the WORKDIR below.
 COPY --from=builder /out/zendure2mqtt /usr/bin/zendure2mqtt
 COPY --from=builder /src/zendure.yaml /app/zendure.yaml
+COPY --from=builder /src/LICENSE /src/THIRD-PARTY-NOTICES.md /app/
+COPY --from=builder /src/licenses /app/licenses
 
 WORKDIR /app
 
@@ -68,8 +71,8 @@ RUN chmod +x /run.sh
 # Diagnostic web UI served through Ingress.
 EXPOSE 8080
 
-# Add-on image labels (BUILD_ARCH / BUILD_VERSION are injected by the
-# Supervisor build; defaults keep manual builds from failing).
+# Add-on image labels (BUILD_ARCH / BUILD_VERSION are build arguments; the
+# defaults keep manual builds from failing).
 ARG BUILD_ARCH=amd64
 ARG BUILD_VERSION=1.0.0
 LABEL \

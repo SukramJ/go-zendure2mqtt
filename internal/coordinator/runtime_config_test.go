@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 package coordinator
 
@@ -21,12 +21,10 @@ import (
 // the operator's config, and the test fixtures build their runtime from the
 // same function the composition root does.
 //
-// The defect this replaces was byte-for-byte go-mtec2mqtt's: the composition
-// root stated publisher.Config.LegacyEntityTopics and the golden fixture
-// re-stated it, with nothing comparing the two — so deleting it from
-// cmd/zendure2mqtt left the whole suite green while the shipped daemon
-// retracted 29 topics the fleet does not hold and published its device
-// documents into a tree still holding the real per-entity configs.
+// With the form stated in two places, deleting it from one would leave the
+// suite green while the shipped daemon retracted 29 topics the fleet does not
+// hold and published its device documents into a tree still holding the real
+// per-entity configs.
 //
 // Mutation check: deleting LegacyEntityTopics from HARuntimeConfig fails
 // TestLegacyConfigsAreRetractedBeforeTheDocument,
@@ -146,11 +144,11 @@ func TestNewRefusesARuntimeThatBypassesHARuntimeConfig(t *testing.T) {
 // TestWantLegacyFormsIsDerived asserts the guard reads its expectation off
 // [HARuntimeConfig] rather than off a literal.
 //
-// A literal here would be the very thing this PR removes: a second spelling
-// of the same statement, free to drift from the first. Derived, the guard can
-// only ever catch a construction site that bypassed HARuntimeConfig — which
-// is the failure it is for. Deleting the form from HARuntimeConfig is caught
-// by the retraction tests instead, which run against the frozen fleet.
+// A literal here would be a second spelling of the same statement, free to
+// drift from the first. Derived, the guard can only ever catch a construction
+// site that bypassed HARuntimeConfig — which is the failure it is for. Deleting
+// the form from HARuntimeConfig is caught by the retraction tests instead,
+// which run against the frozen fleet.
 func TestWantLegacyFormsIsDerived(t *testing.T) {
 	want := wantLegacyForms()
 	if len(want) == 0 {
@@ -164,14 +162,12 @@ func TestWantLegacyFormsIsDerived(t *testing.T) {
 	}
 }
 
-// TestHAStateConfigStatesBothQoSFields pins the second half of F14.
+// TestHAStateConfigStatesBothQoSFields pins that both QoS fields are stated.
 //
-// PulseQoS is the one field in publisher whose default is QoS 0 rather than
-// QoS 1, so leaving it unset resolves to the same wire byte this bridge
-// wants — today. go-hamqtt v0.34.0 warns about it once per boot
-// (`publisher.state.pulse_qos_unstated`) precisely because the coincidence
-// breaks the moment the state QoS is not 0, and no single-configuration test
-// would see it.
+// PulseQoS is the one field in publisher whose default is QoS 0 rather than QoS
+// 1, so leaving it unset resolves to the same wire byte this bridge wants — as
+// long as the state QoS is 0. go-hamqtt warns at construction about an unstated
+// one (`publisher.state.pulse_qos_unstated`).
 //
 // Mutation check: dropping either field from HAStateConfig fails here.
 func TestHAStateConfigStatesBothQoSFields(t *testing.T) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Package state is a thread-safe cache of the latest resolved values per
 // device, feeding the optional diagnostic web UI. It is only allocated when

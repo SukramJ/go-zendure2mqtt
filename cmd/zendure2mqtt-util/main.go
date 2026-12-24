@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
 
 // Command zendure2mqtt-util is a diagnostic CLI for the bridge: inspect a
 // device's report, write a property, test the cloud login, and validate
