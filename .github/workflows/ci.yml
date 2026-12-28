@@ -41,7 +41,7 @@ env:
   # Note the gofumpt step runs the standalone formatter, which is stricter
   # than the one golangci-lint bundles, so both pins matter independently.
   GOFUMPT_VERSION: "v0.12.0"
-  GOLANGCI_LINT_VERSION: "v2.14.0"
+  GOLANGCI_LINT_VERSION: "v2.16.0"
   # The security tools are pinned for the same reason, with one difference
   # worth stating: pinning these binaries does not freeze the answer they
   # give. govulncheck resolves the vulnerability database at run time and
@@ -50,7 +50,7 @@ env:
   # without a commit here — which is exactly what it is for. The pin only
   # removes the *other* source of red: a tool release changing its own
   # reachability analysis or license classifier under an unrelated PR.
-  GOVULNCHECK_VERSION: "v1.8.0"
+  GOVULNCHECK_VERSION: "v1.11.0"
   GOLICENSES_VERSION: "v1.6.0"
   GITLEAKS_VERSION: "v8.30.1"
 
