@@ -1,3 +1,14 @@
+# Unreleased
+
+## Fixed
+
+- **A command writes only values the catalogue has**: a number item takes a
+  finite decimal number, and a select item a number only when it is one of the
+  codes in its `value_map`. Text for a number (`abc`, `true`, `0x10`, `1e400`)
+  and an unknown code (`ac_mode` 7) used to be sent to the unit; they are now
+  refused with a warning, like any other value that is not valid. The same
+  holds for the web UI.
+
 # Version 1.2.0 (2026-12-30)
 
 ## Added

@@ -1100,32 +1100,43 @@ func (c *Coordinator) switchProps(leaf string, v publisher.SetValue) (props map[
 
 // decodeSet turns a normalised `set` value into the value the device expects.
 //
-// An enum entry takes its token in any case, or either language's label, and
-// writes the raw code behind it ([publisher.SetValue.Enum] over
-// [harender.Enum]); a bare number still reaches [decodeCommand] and is
-// written as that code, as before. Anything else goes through decodeCommand
-// unchanged. A structured payload names no value this bridge could write, and
-// a select given neither a token nor a number is rejected rather than handed
-// to the device as text.
+// An enum entry takes its token in any case, either language's label
+// ([publisher.SetValue.Enum] over [harender.Enum]) or one of its raw codes,
+// and writes that code. A value the catalog's map does not carry is rejected.
+// Anything else goes through [decodeCommand]. A structured payload names no
+// value this bridge could write.
 func decodeSet(entry catalog.Entry, v publisher.SetValue) (any, bool) {
 	if v.Structured() {
 		return nil, false
 	}
 	if enum := harender.Enum(entry); enum != nil {
-		if token, err := v.Enum(enum, true); err == nil {
-			code, _ := entry.CodeForToken(token)
-			if i, err := strconv.Atoi(code); err == nil {
-				return i, true
+		token, err := v.Enum(enum, true)
+		if err != nil {
+			var known bool
+			if token, known = tokenOfCode(entry, v); !known {
+				return nil, false
 			}
-			return code, true
 		}
-		value, ok := decodeCommand(entry, v.Text)
-		if _, text := value.(string); text {
-			return nil, false
+		code, _ := entry.CodeForToken(token)
+		if i, err := strconv.Atoi(code); err == nil {
+			return i, true
 		}
-		return value, ok
+		return code, true
 	}
 	return decodeCommand(entry, v.Text)
+}
+
+// tokenOfCode reads a `set` value as a raw code of entry's value map: the
+// code itself, or a number equal to it ("2.0" for "2").
+func tokenOfCode(entry catalog.Entry, v publisher.SetValue) (string, bool) {
+	if token, ok := entry.Token(v.Text); ok {
+		return token, true
+	}
+	f, err := v.Number(math.MinInt32, math.MaxInt32, 0)
+	if err != nil || f != math.Trunc(f) {
+		return "", false
+	}
+	return entry.Token(strconv.Itoa(int(f)))
 }
 
 // decodeCommand turns a plain `set` value into the value the device expects,
@@ -1134,29 +1145,41 @@ func decodeSet(entry catalog.Entry, v publisher.SetValue) (any, bool) {
 // for other publishers), then converted to the device's raw units by
 // inverting the read scaling (read is (raw-offset)/scale, so write is
 // value*scale+offset) and rounded to an integer — Zendure properties are
-// integer-valued. NaN/Inf and out-of-int64-range values are rejected so
-// garbage never reaches the hardware. Non-numeric payloads stay strings.
+// integer-valued. A number is a finite decimal ([publisher.SetValue.Number]);
+// anything else is rejected, except text for an entry that declares nothing
+// numeric ([isNumeric]).
 func decodeCommand(entry catalog.Entry, payload string) (any, bool) {
 	payload = strings.TrimSpace(payload)
-	if f, err := strconv.ParseFloat(payload, 64); err == nil {
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, false
-		}
-		// Bounds are expressed in display units, so clamp before un-scaling.
-		if entry.Min != nil && f < *entry.Min {
-			f = *entry.Min
-		}
-		if entry.Max != nil && f > *entry.Max {
-			f = *entry.Max
-		}
-		if entry.Scale != 0 {
-			f *= entry.Scale
-		}
-		f += entry.Offset
-		if f < math.MinInt64 || f > math.MaxInt64 {
-			return nil, false
-		}
-		return int(math.Round(f)), true
+	// Bounds are expressed in display units, so clamp before un-scaling.
+	low, high := math.Inf(-1), math.Inf(1)
+	if entry.Min != nil {
+		low = *entry.Min
 	}
-	return payload, true
+	if entry.Max != nil {
+		high = *entry.Max
+	}
+	f, err := publisher.SetValue{Text: payload}.Number(low, high, 0)
+	if err != nil {
+		// NaN, infinity and an overflowing number are no text either.
+		x, perr := strconv.ParseFloat(payload, 64)
+		if isNumeric(entry) || errors.Is(perr, strconv.ErrRange) || (perr == nil && (math.IsNaN(x) || math.IsInf(x, 0))) {
+			return nil, false
+		}
+		return payload, true
+	}
+	if entry.Scale != 0 {
+		f *= entry.Scale
+	}
+	f += entry.Offset
+	if f < math.MinInt64 || f >= math.MaxInt64 {
+		return nil, false
+	}
+	return int(math.Round(f)), true
+}
+
+// isNumeric reports whether the catalog declares entry as a number: by its
+// platform, or by bounds or a scaling that only a number can have.
+func isNumeric(entry catalog.Entry) bool {
+	return entry.Platform == "number" || entry.Min != nil || entry.Max != nil || entry.Step != nil ||
+		entry.Scale != 0 || entry.Offset != 0
 }

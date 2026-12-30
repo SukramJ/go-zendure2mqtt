@@ -26,7 +26,13 @@ func TestDecodeCommand(t *testing.T) {
 		{"in range", bounded, "1200", 1200, true},
 		{"rounds", catalog.Entry{Property: "x"}, "12.6", 13, true},
 		{"unscales", catalog.Entry{Property: "t", Scale: 10}, "5", 50, true},
-		{"non-numeric passes through", catalog.Entry{Property: "s"}, "auto", "auto", true},
+		// Only an entry that declares nothing numeric takes text.
+		{"text for an untyped entry", catalog.Entry{Property: "s"}, "auto", "auto", true},
+		{"overflow rejected for an untyped entry", catalog.Entry{Property: "s"}, "1e400", nil, false},
+		{"text rejected for a number", catalog.Entry{Property: "n", Platform: "number"}, "auto", nil, false},
+		{"text rejected for a bounded entry", bounded, "auto", nil, false},
+		{"text rejected for a scaled entry", catalog.Entry{Property: "t", Scale: 10}, "auto", nil, false},
+		{"unbounded number rejects out of range", catalog.Entry{Property: "n", Platform: "number"}, "1e300", nil, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
