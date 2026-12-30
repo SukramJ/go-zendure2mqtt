@@ -53,7 +53,7 @@ func TestEVCCUnconfirmedNormalIsRepeated(t *testing.T) {
 	r.wantMode(t, "unknown")
 	r.report(t, charging()) // the write was lost
 	r.wantMode(t, "unknown")
-	st, _, err := evccstore.New(dir).Load(goldenUnit().SN)
+	st, _, err := evccstore.New(dir).Load(goldenUnit().SN, goldenCatalog(t))
 	if err != nil || st.Restore["outputLimit"] != 800 || len(st.Sent) != 4 {
 		t.Errorf("stored state = %+v, %v; want the settings still owed", st, err)
 	}
@@ -194,7 +194,7 @@ func TestEVCCSwitchedOffOverAnUnconfirmedTransport(t *testing.T) {
 	if got := off.backend.take(); len(got) != 0 {
 		t.Errorf("wrote %v once it was restored", got)
 	}
-	if st, ok, err := evccstore.New(dir).Load(goldenUnit().SN); err != nil || !ok || len(st.Restore) != 0 {
+	if st, ok, err := evccstore.New(dir).Load(goldenUnit().SN, goldenCatalog(t)); err != nil || !ok || len(st.Restore) != 0 {
 		t.Errorf("stored state = %+v, %v, %v; want nothing owed", st, ok, err)
 	}
 }

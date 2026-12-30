@@ -87,7 +87,7 @@ What confirms a write:
   than `normal` whose answer was lost, a later report that shows its settings
   does too.
 - **Cloud mode:** only the unit's reports, because the cloud gives no answer to
-  a write. Every change of the mode therefore shows `unknown` first, and a mode
+  a write. A change that writes something therefore shows `unknown` first, and a mode
   evcc repeats meanwhile is written again. `normal` is done when each setting
   the mode had written was reported at its earlier value.
 
@@ -103,6 +103,11 @@ mode was active, `normal` or the timeout writes the earlier settings back, also
 over a correction you made by hand while the bridge was off. Check the unit's AC
 mode and limits afterwards, or delete the file before the start if you have
 already restored them.
+
+The file is used only if `zendure.yaml` has the values of the settings in it
+(the codes of a `value_map`, `min` to `max`); otherwise the log says
+`coordinator.evcc_state_unreadable`, and the bridge starts as without a file
+(below). If your unit runs with a limit above the shipped `max`, raise it there.
 
 **Settings the bridge did not write stay.** If you change the charge limit
 during `holddischarge`, which does not touch it, `normal` leaves your value. A

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/SukramJ/go-zendure2mqtt/internal/catalog"
 	"github.com/SukramJ/go-zendure2mqtt/internal/evcc"
 )
 
@@ -61,8 +62,9 @@ func (s *Store) Path(sn string) string {
 	return filepath.Join(s.dir, "evcc-batterymode-"+url.PathEscape(sn)+".json")
 }
 
-// Load reads the state of the unit sn. ok is false when there is none.
-func (s *Store) Load(sn string) (st State, ok bool, err error) {
+// Load reads the state of the unit sn. ok is false when there is none. cat says
+// which values the settings to restore may have.
+func (s *Store) Load(sn string, cat *catalog.Catalog) (st State, ok bool, err error) {
 	b, err := os.ReadFile(s.Path(sn))
 	if errors.Is(err, fs.ErrNotExist) {
 		return State{}, false, nil
@@ -74,15 +76,17 @@ func (s *Store) Load(sn string) (st State, ok bool, err error) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return State{}, false, fmt.Errorf("evccstore: decode %s: %w", s.Path(sn), err)
 	}
-	if err := f.validate(sn); err != nil {
+	if err := f.validate(sn, cat); err != nil {
 		return State{}, false, fmt.Errorf("evccstore: %s: %w", s.Path(sn), err)
 	}
 	return f.State, true, nil
 }
 
-// validate refuses a file this version cannot act on: what it says is written
-// to the unit.
-func (f *file) validate(sn string) error {
+// validate refuses a file this version cannot act on, because what it says is
+// written to the unit: only properties a battery mode writes, and as settings to
+// restore only values cat allows for them ([catalog.Entry.Allows]). A property
+// cat does not have has no known limits, so its value is taken as it is.
+func (f *file) validate(sn string, cat *catalog.Catalog) error {
 	switch {
 	case f.Version != Version:
 		return fmt.Errorf("version %d, want %d", f.Version, Version)
@@ -98,6 +102,11 @@ func (f *file) validate(sn string) error {
 	for _, k := range slices.AppendSeq(slices.Clone(f.Sent), maps.Keys(f.Restore)) {
 		if !evcc.Controlled(k) {
 			return fmt.Errorf("%q is no setting of a battery mode", k)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(f.Restore)) {
+		if e, ok := cat.ByProperty(k); ok && !e.Allows(f.Restore[k]) {
+			return fmt.Errorf("zendure.yaml has no value %d for %s", f.Restore[k], k)
 		}
 	}
 	return nil

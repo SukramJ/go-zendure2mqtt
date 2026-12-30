@@ -41,6 +41,11 @@
   from every change until the reports show the new settings. An automation that
   reacts to `batterymode` sees that step in between. Local mode is unchanged:
   the unit's answer counts.
+- **A stored state is used only with values `zendure.yaml` has** for the settings
+  it restores: codes of the `value_map`, numbers from `min` to `max`. Any other
+  one is ignored with a warning (`coordinator.evcc_state_unreadable`). **What to
+  do:** if your unit runs with a limit above the shipped `max` of 2400 W, raise
+  it in your `zendure.yaml`; otherwise nothing.
 - **`batterymode` can be `unknown`**: while a write had no answer, or while the
   bridge starts without a stored state and finds a unit that looks like it is in
   a mode. It used to say `normal` then. An automation that compares the value

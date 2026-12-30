@@ -12,14 +12,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SukramJ/go-zendure2mqtt/internal/catalog"
 	"github.com/SukramJ/go-zendure2mqtt/internal/evcc"
 	"github.com/SukramJ/go-zendure2mqtt/internal/evccstore"
 )
 
+// shipped is the catalog the daemon ships.
+func shipped(t *testing.T) *catalog.Catalog {
+	t.Helper()
+	cat, err := catalog.LoadFile(filepath.Join("..", "..", "zendure.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
 func TestSaveAndLoad(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new", "data")
 	s := evccstore.New(dir)
-	if _, ok, err := s.Load("SN1"); ok || err != nil {
+	if _, ok, err := s.Load("SN1", shipped(t)); ok || err != nil {
 		t.Fatalf("Load without a file = %v, %v", ok, err)
 	}
 	want := evccstore.State{
@@ -31,7 +42,7 @@ func TestSaveAndLoad(t *testing.T) {
 		if err := s.Save(sn, want); err != nil {
 			t.Fatal(err)
 		}
-		if got, ok, err := s.Load(sn); err != nil || !ok || !reflect.DeepEqual(got, want) {
+		if got, ok, err := s.Load(sn, shipped(t)); err != nil || !ok || !reflect.DeepEqual(got, want) {
 			t.Errorf("Load(%q) = %+v, %v, %v", sn, got, ok, err)
 		}
 		if filepath.Dir(s.Path(sn)) != dir {
@@ -61,12 +72,15 @@ func TestLoadRefusesWhatItCannotActOn(t *testing.T) {
 		"sent without restore": `{"version":1,"serial":"SN1","wanted":"normal","sent":["acMode"]}`,
 		"another property":     `{"version":1,"serial":"SN1","wanted":"charge","restore":{"inverseMaxPower":1}}`,
 		"another one sent":     `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":1},"sent":["inverseMaxPower"]}`,
+		"above the maximum":    `{"version":1,"serial":"SN1","wanted":"charge","restore":{"outputLimit":2401}}`,
+		"below the minimum":    `{"version":1,"serial":"SN1","wanted":"charge","restore":{"inputLimit":-1}}`,
+		"an unknown code":      `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":3}}`,
 		"text for a number":    `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":"1"}}`,
 	} {
 		if err := os.WriteFile(s.Path("SN1"), []byte(doc), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok, err := s.Load("SN1"); ok || err == nil || !strings.Contains(err.Error(), "evccstore") {
+		if _, ok, err := s.Load("SN1", shipped(t)); ok || err == nil || !strings.Contains(err.Error(), "evccstore") {
 			t.Errorf("%s: Load = %v, %v; want an error", name, ok, err)
 		}
 	}

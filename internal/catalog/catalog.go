@@ -151,6 +151,21 @@ func (e Entry) sortedCodes() []string {
 	return codes
 }
 
+// Allows reports whether raw, a value as the device has it, is one the entry
+// can have: a code of its value map, or a number within Min and Max, which are
+// in display units. An entry with neither allows every value.
+func (e Entry) Allows(raw int) bool {
+	if e.ValueMap != nil {
+		_, ok := e.ValueMap[strconv.Itoa(raw)]
+		return ok
+	}
+	v := float64(raw) - e.Offset
+	if e.Scale != 0 {
+		v /= e.Scale
+	}
+	return (e.Min == nil || v >= *e.Min) && (e.Max == nil || v <= *e.Max)
+}
+
 // Catalog is the loaded, indexed property map.
 type Catalog struct {
 	entries []Entry

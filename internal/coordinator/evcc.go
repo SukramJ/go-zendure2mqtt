@@ -101,7 +101,7 @@ func (c *Coordinator) evccUnit(sn string) *evccUnit {
 	if c.deps.EVCCStore == nil {
 		return u
 	}
-	st, found, err := c.deps.EVCCStore.Load(sn)
+	st, found, err := c.deps.EVCCStore.Load(sn, c.deps.Catalog)
 	if err != nil {
 		c.logger.Warn("coordinator.evcc_state_unreadable", slog.String("sn", sn), slog.String("err", err.Error()))
 	}
@@ -144,11 +144,12 @@ func (c *Coordinator) persistEVCC(sn string, u *evccUnit) {
 			}
 		}
 	}
-	// Without a timeout nothing reads the time of the last command, so a
-	// repeated mode costs no write to the disk.
+	// Only the timeout reads the time of the last command, and only roughly, so
+	// a repeated mode costs a write to the disk once per quarter of it.
+	timeout := c.deps.Cfg.EVCCBatteryModeTimeoutDuration()
 	same := u.disk.Wanted == st.Wanted && u.disk.Applied == st.Applied &&
 		maps.Equal(u.disk.Restore, st.Restore) && slices.Equal(u.disk.Sent, st.Sent) &&
-		(c.deps.Cfg.EVCCBatteryModeTimeout == 0 || u.disk.LastCommand.Equal(st.LastCommand))
+		(timeout == 0 || st.LastCommand.Sub(u.disk.LastCommand).Abs() < timeout/4)
 	if same {
 		u.unsaved = false
 		return
