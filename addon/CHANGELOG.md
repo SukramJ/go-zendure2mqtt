@@ -7,10 +7,10 @@ for the full daemon details.
 
 ## Unreleased
 
-evcc: `holddischarge` right after `charge` or `discharge` puts the unit's AC mode
-and charge limit back to your own settings from before. Until now the settings
-to charge from the grid stayed until `normal`. Not verified on a real unit. No
-option changed.
+evcc: `holddischarge` right after `charge` ends the forced charging: the bridge
+puts the unit's AC mode and charge limit back to what they were before it first
+wrote them, after `discharge` too. It used to leave them until `normal`. Not
+verified on a real unit. No option changed.
 
 ## 1.2.0
 

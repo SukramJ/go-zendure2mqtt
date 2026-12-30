@@ -249,3 +249,145 @@ func TestEVCCHoldWithoutTheEarlierValue(t *testing.T) {
 	r.mode(t, "normal")
 	r.wantWrites(t, "normal", map[string]any{"acMode": 2, "outputLimit": 800, "smartMode": 0})
 }
+
+// knows makes props the unit's own settings, also when they look like those of a
+// mode: the bridge has seen it on others before.
+func (r *evccRig) knows(t *testing.T, props map[string]any) {
+	t.Helper()
+	r.report(t, discharging())
+	r.report(t, props)
+}
+
+// feedIn is the unit of [surplus] whose own output limit is its ceiling.
+func feedIn() map[string]any {
+	return with(surplus(), map[string]any{"outputLimit": float64(1200)})
+}
+
+// A report from before a mode may come after it and show just what the next mode
+// asks for. The bridge has written these settings since, so the next mode writes
+// them whatever that report says; without an answer to the write the mode is
+// unknown until a report shows it.
+func TestEVCCModeAfterAReportFromBeforeTheLastOne(t *testing.T) {
+	idle := with(held(discharging()), map[string]any{"inverseMaxPower": float64(1200)})
+	for _, tc := range []struct {
+		first, next string
+		before      map[string]any
+		want        map[string]any
+	}{
+		{"charge", "holddischarge", idle, map[string]any{"acMode": 2, "inputLimit": 0}},
+		{"discharge", "holddischarge", held(surplus()), map[string]any{"acMode": 1, "inputLimit": 600, "outputLimit": 0}},
+		{"discharge", "charge", held(surplus()), map[string]any{"acMode": 1, "inputLimit": 2400, "outputLimit": 0}},
+		{"charge", "discharge", idle, map[string]any{"acMode": 2, "inputLimit": 0, "outputLimit": 1200}},
+		{"holddischarge", "discharge", feedIn(), map[string]any{"acMode": 2, "inputLimit": 0, "outputLimit": 1200, "smartMode": 1}},
+	} {
+		for _, answered := range []bool{true, false} {
+			for _, restart := range []bool{false, true} {
+				dir := t.TempDir()
+				start := func() *evccRig {
+					r := newEVCCRigIn(t, dir, 0)
+					r.backend.unconfirmed = !answered
+					return r
+				}
+				r := start()
+				r.knows(t, tc.before)
+				r.mode(t, tc.first)
+				if restart {
+					r = start()
+				}
+				r.report(t, tc.before)
+				r.backend.take()
+				r.mode(t, tc.next)
+				r.wantWrites(t, tc.first+" -> "+tc.next, tc.want)
+				if answered {
+					r.wantMode(t, tc.next)
+				} else {
+					r.wantMode(t, "unknown")
+				}
+			}
+		}
+	}
+}
+
+// The mode between the two was lost, so the unit may still be in the first one:
+// what the lost one would have written does not count as written.
+func TestEVCCHoldAfterALostModeAndALateReport(t *testing.T) {
+	r := newEVCCRigIn(t, t.TempDir(), 0)
+	r.knows(t, held(surplus()))
+	r.mode(t, "discharge")
+	r.backend.setFail(errNoAnswer)
+	r.mode(t, "charge")
+	r.backend.setFail(nil)
+	r.report(t, held(surplus()))
+	r.backend.take()
+	r.mode(t, "hold")
+	r.wantWrites(t, "hold", map[string]any{"acMode": 1, "inputLimit": 600, "outputLimit": 0})
+}
+
+// The charging side stays owed until a report after the hold shows it, so a
+// charge that goes on is still ended, by a repeated hold and by normal.
+func TestEVCCUnconfirmedHoldStillOwesAfterALateReport(t *testing.T) {
+	for _, next := range []string{"holddischarge", "normal"} {
+		r := newUnconfirmedRig(t, t.TempDir())
+		r.knows(t, held(discharging()))
+		r.mode(t, "charge")
+		r.report(t, held(discharging()))
+		r.mode(t, "hold")
+		r.report(t, charging())
+		r.wantMode(t, "unknown")
+		r.backend.take()
+		r.mode(t, next)
+		r.wantWrites(t, next, map[string]any{"acMode": 2, "inputLimit": 0})
+	}
+}
+
+// A hold that was written before a restart is written again while the unit still
+// shows the charge, and costs nothing once a report has shown it.
+func TestEVCCHoldRepeatedAfterARestart(t *testing.T) {
+	for _, answered := range []bool{true, false} {
+		dir := t.TempDir()
+		r := newEVCCRigIn(t, dir, 0)
+		r.backend.unconfirmed = !answered
+		r.report(t, discharging())
+		r.mode(t, "charge")
+		r.report(t, charging())
+		r.mode(t, "hold")
+
+		r = newEVCCRigIn(t, dir, 0)
+		r.backend.unconfirmed = !answered
+		r.report(t, charging())
+		r.mode(t, "hold")
+		r.wantWrites(t, "the hold after the restart", map[string]any{"acMode": 2, "inputLimit": 0})
+		r.report(t, held(discharging()))
+		r.wantMode(t, "holddischarge")
+		r.mode(t, "hold")
+		r.wantWrites(t, "the hold once it was reported")
+	}
+}
+
+// What a confirmed mode has set already is not written again by the next one: a
+// unit that reports only changes would never confirm it.
+func TestEVCCUnconfirmedModeLeavesOutWhatIsSet(t *testing.T) {
+	r := newUnconfirmedRig(t, t.TempDir())
+	r.report(t, discharging())
+	r.mode(t, "hold")
+	r.report(t, map[string]any{"outputLimit": float64(0), "smartMode": float64(1)})
+	r.wantMode(t, "holddischarge")
+	r.backend.take()
+	r.mode(t, "charge")
+	r.wantWrites(t, "charge", map[string]any{"acMode": 1, "inputLimit": 2400})
+	r.report(t, map[string]any{"acMode": float64(1), "inputLimit": float64(2400)})
+	r.wantMode(t, "charge")
+}
+
+// A report without the charging side gives nothing back: the values the bridge
+// has for it are from the answer to its own write.
+func TestEVCCHoldIsGivenBackByAReportThatHasIt(t *testing.T) {
+	r := newEVCCRigIn(t, t.TempDir(), 0)
+	r.report(t, discharging())
+	r.mode(t, "charge")
+	r.mode(t, "hold")
+	r.backend.take()
+	r.report(t, map[string]any{"electricLevel": float64(63)})
+	r.mode(t, "normal")
+	r.wantWrites(t, "normal", own())
+}

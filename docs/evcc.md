@@ -56,8 +56,9 @@ The other modes also write `smartMode` 1, so evcc's frequent changes are not
 written to the unit's flash; `normal` restores the previous `smartMode` with
 the rest. evcc's `holdcharge` (4) is refused with a warning.
 
-`holddischarge` means the unit's own settings with `outputLimit` 0, whichever
-mode came before. Right after `charge` the bridge therefore puts `acMode` and
+`holddischarge` means the unit's own settings with `outputLimit` 0 and
+`smartMode` 1, whichever mode came before. Right after `charge` the bridge
+therefore puts `acMode` and
 `inputLimit` back, so by its settings the unit no longer charges from the grid
 because of evcc, and charges from surplus as you had set it. Right after
 `discharge` it is the same the other way round. The tests check what the bridge
@@ -71,7 +72,10 @@ evcc's own template states.
 
 `holddischarge`, `charge` and `discharge` write only what differs: a mode evcc
 re-sends unchanged costs no write once it is confirmed, and a unit that drifted
-(a change in the Zendure app) is put back on the next re-send. `normal` writes
+(a change in the Zendure app) is put back on the next re-send. The exception is a
+change from one of them to another: a setting the bridge had written with another
+value is written whatever the unit reports, because the report may be older. That
+includes the `acMode` and `inputLimit` which `holddischarge` puts back. `normal` writes
 back the properties the bridge has written, whatever the unit reports; in cloud
 mode without those the unit has already reported at their earlier value.
 
@@ -122,8 +126,9 @@ The file is used only if `zendure.yaml` has the values of the settings in it
 
 **Settings the bridge did not write stay.** If you change the charge limit
 during `holddischarge`, which does not touch it, `normal` leaves your value. The
-same holds for `holddischarge` after `charge` or `discharge`, once a report has
-shown the AC mode or charge limit it put back. A setting the mode did write goes
+same holds for the AC mode and charge limit `holddischarge` put back after
+`charge` or `discharge`, once the hold is confirmed and a report has shown that
+setting at its earlier value. A setting the mode did write goes
 back to its earlier value, also when you changed it meanwhile.
 
 **Without a data directory**, or when the file cannot be written (the log says

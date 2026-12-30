@@ -30,7 +30,8 @@ import (
 // `holddischarge`, `charge` and `discharge` overwrite the unit's acMode/
 // inputLimit/outputLimit/smartMode, and `normal` writes back exactly what they
 // were before the first of them. `holddischarge` is the unit's own settings with
-// outputLimit 0, so after one of the other two it writes back the charging side.
+// outputLimit 0 and smartMode 1, so after one of the other two it writes back the
+// charging side.
 //
 // The bridge holds a mode from the moment it is about to write it until the
 // unit has confirmed the write that restores the earlier settings. What
@@ -188,6 +189,30 @@ func (c *Coordinator) modeTarget(u *evccUnit, mode evcc.Mode) (map[string]any, e
 	return target, err
 }
 
+// unitHas is what u reports, without the settings of target whose report may be
+// from before the bridge wrote them: on a change of mode those it has written and
+// still owes. One that the mode before has set to the same value stays, provided
+// that mode is confirmed; a unit that reports only changes would not report it
+// again. While evcc repeats a mode the reports count, [Coordinator.writeMode] has
+// dropped the older ones.
+func (c *Coordinator) unitHas(u *evccUnit, mode evcc.Mode, target map[string]any) map[string]any {
+	if u.wanted == mode {
+		return u.props
+	}
+	var before map[string]any
+	if u.applied == u.wanted {
+		// Without a target nothing counts as set, and all of it is written.
+		before, _ = c.modeTarget(u, u.wanted)
+	}
+	has := maps.Clone(u.props)
+	for k := range evcc.Diff(target, before) {
+		if u.sent[k] {
+			delete(has, k)
+		}
+	}
+	return has
+}
+
 // settle draws from the unit's reports what they say about the settings owed to
 // it.
 //
@@ -199,11 +224,18 @@ func (c *Coordinator) modeTarget(u *evccUnit, mode evcc.Mode) (map[string]any, e
 //
 // On a transport whose writes have an answer that is needed only for the
 // charging side during `holddischarge`, which is the unit's own again: a change
-// somebody makes to it then stays. It takes a report and not just the answer,
-// because one read before the write arrived may still come, and its values must
-// not pass for the unit's own.
-func (c *Coordinator) settle(sn string, u *evccUnit) {
+// somebody makes to it then stays. It takes a report that has the setting and not
+// just the answer, because one read before the write arrived may still come, and
+// its values must not pass for the unit's own.
+func (c *Coordinator) settle(sn string, u *evccUnit, report *model.Report) {
 	answered := c.deps.Backend.WritesConfirmed()
+	shown := u.props
+	if answered { // u.props has the answers too
+		if report == nil {
+			return
+		}
+		shown = report.Properties
+	}
 	if u.saved == nil || (u.applied == "" && u.wanted != evcc.ModeNormal) || (answered && u.applied != evcc.ModeHoldDischarge) {
 		return
 	}
@@ -215,7 +247,7 @@ func (c *Coordinator) settle(sn string, u *evccUnit) {
 		v, ok := u.saved[k]
 		switch {
 		case !ok: // never reported, so nothing to restore
-		case evcc.Diff(map[string]any{k: v}, u.props) == nil:
+		case evcc.Diff(map[string]any{k: v}, shown) == nil:
 			delete(u.sent, k)
 			changed = true
 		default:
@@ -264,7 +296,7 @@ func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report
 			c.persistEVCC(dev.SN, u)
 		}
 	}
-	c.settle(dev.SN, u)
+	c.settle(dev.SN, u, report)
 	values := evcc.Derive(u.props)
 	mode := c.shownMode(u)
 	p.mu.Unlock()
@@ -386,7 +418,10 @@ const (
 // The first mode out of `normal` saves the controlled properties. A mode other
 // than `normal` writes only what the unit does not already report
 // ([evcc.Diff]), so evcc re-sending a confirmed mode costs no write — and a unit
-// that drifted (a change in the Zendure app) is put back on the next re-send.
+// that drifted (a change in the Zendure app) is put back on the next re-send. On
+// a change of mode it also writes what the bridge has set to another value since
+// the first mode, the charging side that `holddischarge` gives back included,
+// whatever the unit reports ([Coordinator.unitHas]).
 // `normal` writes back the properties the bridge has written, whatever the unit
 // reports ([evccUnit.sent]), and forgets them once that is confirmed.
 func (c *Coordinator) applyBatteryMode(ctx context.Context, dev source.Device, mode evcc.Mode) error {
@@ -450,7 +485,7 @@ func (c *Coordinator) forceUnit(ctx context.Context, dev source.Device, u *evccU
 	if err != nil {
 		return nil, err
 	}
-	write := evcc.Diff(target, u.props)
+	write := evcc.Diff(target, c.unitHas(u, mode, target))
 	if write != nil || u.wanted != mode {
 		u.applied = ""
 	}

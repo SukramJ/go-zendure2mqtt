@@ -300,7 +300,8 @@ discovery path as synthetic points; only the `/set` write is special-cased in th
 `internal/evcc` is pure (values, targets, diff); the coordinator owes a unit its own settings from
 before the first write until the unit has confirmed the write that restores them. A failed write
 counts as "may have arrived" and `batterymode` is `unknown`. `holddischarge` is the unit's own
-settings with `outputLimit` 0: after `charge`/`discharge` it also gives back `acMode` and
+settings with `outputLimit` 0 and `smartMode` 1: after `charge`/`discharge` it also gives back
+`acMode` and
 `inputLimit` (`evcc.GiveBack`), and only what the bridge wrote. `evccstore` has one JSON file per
 unit in `diag.DataDir` (mode 0600, atomic), written **before** the unit; without a file `stopEVCC`
 restores on shutdown. go-mtec2mqtt keeps the same file with one register value as `restore`.
