@@ -149,6 +149,18 @@ func TestUnitNamesTheCatalogAndAPlaceForTheReports(t *testing.T) {
 	}
 }
 
+// TestUnitIsStartedAgain: the MQTT restart ends the daemon cleanly, after
+// which only Restart=always starts it again, and the daemon learns of it by
+// the variable.
+func TestUnitIsStartedAgain(t *testing.T) {
+	lines := strings.Split(sourced(t, "", "render_unit"), "\n")
+	for _, want := range []string{"Restart=always", "Environment=ZENDURE_SUPERVISED=1"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the unit lacks %q", want)
+		}
+	}
+}
+
 // TestHookRefusesACommitOnMain runs the hook "make hooks" turns on.
 func TestHookRefusesACommitOnMain(t *testing.T) {
 	if runtime.GOOS == "windows" {

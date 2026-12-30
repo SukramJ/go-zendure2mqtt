@@ -96,8 +96,25 @@ All scalar keys in [`config-template.yaml`](config-template.yaml) can be
 overridden via `ZENDURE_*` environment variables (e.g. `ZENDURE_MQTT_PASSWORD`).
 Booleans accept `true`/`false`. With the web UI enabled (`WEB_ENABLE`), the
 dashboard is served on `WEB_BIND` (default `127.0.0.1:8080`). It can write to
-the units, so set `WEB_USER`/`WEB_PASSWORD` when it is reachable beyond
-localhost (the add-on serves it through Ingress, which authenticates).
+the units, so set `WEB_USER` and `WEB_PASSWORD` (both or neither) when it is
+reachable beyond localhost (the add-on serves it through Ingress, which
+authenticates).
+
+Without these credentials the page answers requests for its IP address,
+`localhost` and the name in `WEB_BIND`, and any other name gets a `403`. Opened
+by a name (`http://nas.local:8080`) or through a reverse proxy without
+credentials it needs one of these lists (env: comma-separated):
+
+| Key | Holds |
+|---|---|
+| `WEB_ALLOWED_HOSTS` | the names the page is opened by, without port |
+| `WEB_TRUSTED_PROXIES` | addresses or CIDR prefixes of proxies that sign their users in and pass the browser's `Host` header on; they may name any host |
+| `WEB_ALLOWED_PEERS` | addresses or CIDR prefixes that may connect at all, with and without credentials; empty means every address |
+
+`WEB_ALLOWED_PEERS` includes loopback only when it is listed: add `127.0.0.0/8`
+when something on the same host or in the same container asks the page. The
+Home Assistant add-on sets the last two itself: its page serves Ingress only,
+unless `web_user` and `web_password` are set.
 
 The UI's API is go-bridgeui's: `GET /api/health`, `/api/status` (health +
 snapshot), `/api/snapshot`, `/api/items` (writable items), `/api/config`,
@@ -226,9 +243,13 @@ On by default (`MQTT_MAINTENANCE: false` disables them):
 
 Whether a supervisor restarts the daemon is answered by
 `ZENDURE_SUPERVISED` (`1`/`true` or `0`/`false`) when set, otherwise detected
-(systemd, Kubernetes, or a container). A container started without a restart
-policy is detected as supervised and would stop for good on a restart — set
-`ZENDURE_SUPERVISED=0` there. The Home Assistant add-on sets it to `0`.
+(Kubernetes or a container). A systemd unit has to say so: the one of
+`script/install.sh` does; give a unit of your own `Restart=always`
+(`on-failure` does not start a process again after a clean exit) and
+`Environment=ZENDURE_SUPERVISED=1`, or the restart is refused. A container
+started without a restart policy is detected as supervised and would stop for
+good on a restart — set `ZENDURE_SUPERVISED=0` there. The Home Assistant add-on
+sets it to `0`.
 
 > **Security.** Anyone who may publish on the broker can restart the daemon or
 > raise its log level through these topics. Give the bridge its own broker
@@ -312,8 +333,9 @@ exactly that operation — whatever `DEBUG` is set to. A fixed table of codes
 reads it into a diagnosis with who acts and what to try. The web UI lists the
 reports under **Diagnostics**; "Open issue" opens the bug form prefilled and
 copies the report for pasting. No variant carries the app token, its app key
-or a password; the public one also hashes serial numbers, addresses and
-names.
+or a password, nor the login of the cloud's broker; the public one also hashes
+serial numbers, addresses, names, the output broker's host, the logins and this
+computer's name and home directory.
 
 For a unit with missing or wrong values, **Create device profile** lists
 every property and battery-pack value of its last report with what the

@@ -37,11 +37,12 @@ panel_icon: mdi:solar-power
 panel_title: Zendure
 
 # Optional host-port exposure (disabled by default — `null` publishes no port,
-# Ingress stays the primary path).
+# Ingress stays the primary path). The page answers on a mapped port only with
+# web_user and web_password set; without them it serves Ingress only.
 ports:
   8080/tcp: null
 ports_description:
-  8080/tcp: "Diagnostic web UI (normally reached via Ingress)"
+  8080/tcp: "Diagnostic web UI (normally reached via Ingress; needs web_user and web_password)"
 
 # Soft dependency: use the Supervisor's MQTT broker (core-mosquitto) when present.
 services:
@@ -73,6 +74,8 @@ options:
   hass_birth_topic: ""
   language: en
   web_enable: true
+  web_user: ""
+  web_password: ""
   charge_active_value: 1200
   discharge_active_value: 1200
   evcc_enable: false
@@ -103,6 +106,8 @@ schema:
   hass_birth_topic: "str?"
   language: "list(en|de)"
   web_enable: bool
+  web_user: "str?"
+  web_password: "password?"
   charge_active_value: int(1,2400)
   discharge_active_value: int(1,2400)
   evcc_enable: bool

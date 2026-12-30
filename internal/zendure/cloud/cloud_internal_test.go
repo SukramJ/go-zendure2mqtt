@@ -5,11 +5,13 @@ package cloud
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -80,6 +82,48 @@ func TestLogin(t *testing.T) {
 	if res.MQTT.URL != "mq.example:8883" || len(res.DeviceList) != 1 || res.DeviceList[0].SnNumber != "SN1" {
 		t.Errorf("result = %+v", res)
 	}
+}
+
+// The login of the cloud's broker goes to OnSecret when it arrives, and the
+// units and the client id are named for the reports of the session.
+func TestBrokerLoginIsReportedAsSecret(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"code":200,"data":{"mqtt":{"clientId":"cid-1","url":"mq.example:8883","username":"cloud-user","password":"cloud-pass"},"deviceList":[{"deviceKey":"k1","snNumber":"SN1","productKey":"pk","ip":"192.0.2.9"}]}}`)
+	}))
+	defer srv.Close()
+
+	b := New(base64.StdEncoding.EncodeToString([]byte(srv.URL+".APPKEY")), false, slog.New(slog.DiscardHandler))
+	var got []string
+	b.OnSecret(func(v ...string) {
+		if b.creds.Password != "" {
+			t.Error("reported after the login was taken over")
+		}
+		got = append(got, v...)
+	})
+	if err := b.login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"cloud-pass", "cloud-user"}; !slices.Equal(got, want) {
+		t.Errorf("secrets = %q, want %q", got, want)
+	}
+
+	d := &recordingDiagnostics{}
+	b.SetDiagnostics(d)
+	b.attempt("connect")(nil)
+	if want := []string{"cid-1", "SN1", "k1", "192.0.2.9"}; !slices.Equal(d.last.Identifiers, want) {
+		t.Errorf("identifiers = %q, want %q", d.last.Identifiers, want)
+	}
+}
+
+// recordingDiagnostics keeps the last attempt.
+type recordingDiagnostics struct {
+	source.NoDiagnostics
+	last source.Attempt
+}
+
+func (d *recordingDiagnostics) Attempt(a source.Attempt) func(error) {
+	d.last = a
+	return d.NoDiagnostics.Attempt(a)
 }
 
 func TestLoginErrors(t *testing.T) {

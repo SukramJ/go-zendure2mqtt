@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +205,40 @@ func TestWriteThroughServer(t *testing.T) {
 	}
 	if ui.Language != "de" || ui.Layout.Brand != "zendure2mqtt" || len(ui.Layout.Sections) != 3 {
 		t.Errorf("ui = %+v", ui)
+	}
+}
+
+// The configuration's lists decide who the page answers: a name of its own,
+// a proxy that may name any host, and which addresses connect at all.
+func TestWhoMayOpenThePage(t *testing.T) {
+	const proxy, other = "172.30.32.2:40000", "192.0.2.7:40000"
+	ingressProxy := netip.MustParsePrefix("172.30.32.2/32")
+	ingress := Config{
+		TrustedProxies: []netip.Prefix{ingressProxy}, AllowedPeers: []netip.Prefix{ingressProxy},
+	}
+	withPassword := ingress
+	withPassword.AllowedPeers = nil
+	withPassword.User, withPassword.Password = "admin", "secret"
+	for _, tt := range []struct {
+		name         string
+		cfg          Config
+		remote, host string
+		want         int
+	}{
+		{"by an unknown name", Config{}, other, "nas.local", http.StatusForbidden},
+		{"by a listed name", Config{AllowedHosts: []string{"nas.local"}}, other, "nas.local:8080", http.StatusOK},
+		{"ingress", ingress, proxy, "ha.example", http.StatusOK},
+		{"beside ingress", ingress, other, "192.0.2.1:8080", http.StatusForbidden},
+		{"ingress with a password", withPassword, proxy, "ha.example", http.StatusUnauthorized},
+		{"beside ingress with a password", withPassword, other, "192.0.2.1:8080", http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/health", http.NoBody)
+		req.RemoteAddr, req.Host = tt.remote, tt.host
+		rec := httptest.NewRecorder()
+		New(tt.cfg, &fakeBackend{}).Handler().ServeHTTP(rec, req)
+		if rec.Code != tt.want {
+			t.Errorf("%s -> %d, want %d", tt.name, rec.Code, tt.want)
+		}
 	}
 }
 

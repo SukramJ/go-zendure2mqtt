@@ -42,11 +42,20 @@ For a standard Home Assistant install with the Mosquitto broker:
 | `hass_birth_topic` | str | `""` | Where Home Assistant announces itself (its MQTT birth message). Empty = Home Assistant's default, `homeassistant/status`. Set it only if you changed the birth topic in the MQTT integration's options. |
 | `language` | list(en\|de) | `en` | Display-name language (topics/entity_ids stay language-independent). |
 | `web_enable` | bool | `true` | Enable the web UI (served via Ingress): diagnostics plus the unit's writable settings. |
+| `web_user` | str | `""` | User of the web UI. Only needed to open it by a mapped port, see [The web UI on a port of its own](#the-web-ui-on-a-port-of-its-own). |
+| `web_password` | password | `""` | Its password. Set both or neither: with only one of them the add-on stops at start with a message naming the two keys. |
 | `charge_active_value` | int | `1200` | AC charge power limit (W) written when the "Charge active" switch is turned on. |
 | `discharge_active_value` | int | `1200` | AC discharge power limit (W) written when the "Discharge active" switch is turned on. |
 | `evcc_enable` | bool | `false` | Publish the shared evcc profile (`<name>/status/<sn>/evcc/…`) and accept evcc's battery mode. See [docs/evcc.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/docs/evcc.md). |
 | `evcc_batterymode_timeout` | int | `0` | Seconds a battery mode other than `normal` stands without evcc sending it again before the bridge returns to `normal`. `0` = off; with evcc's watchdog use e.g. `120`. |
 | `debug` | bool | `false` | Verbose logging. |
+
+## The web UI on a port of its own
+
+Without `web_user` and `web_password` the web UI is served through Ingress
+only. To open it by a port as well, assign a host port to `8080/tcp` in the
+add-on's Network section **and** set both options; Ingress then asks for them
+too. On a mapped port without them the page answers every request with `403`.
 
 ## TLS to the MQTT broker
 
@@ -156,5 +165,6 @@ operation, whether or not `debug` is on, and a diagnosis with what to try.
 debug log and the device report are not needed. For a unit with missing
 values, "Create device profile" and a learn recording go into the *Device
 support* form. The app token and passwords are never in a report; the public
-variant hashes serial numbers, addresses and names. The newest 20 reports per
+variant hashes serial numbers, addresses, names, the broker's host and the
+logins. The newest 20 reports per
 kind are kept in `/data/diagreports`.

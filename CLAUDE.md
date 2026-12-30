@@ -345,7 +345,8 @@ for the output broker: port default 8883 when TLS is on and `MQTT_PORT` unset, C
 refused, tls.Config built at startup in `outputBrokerConfig`), `HASS_*`, `WEB_*`, `LANGUAGE`,
 `CHARGE_ACTIVE_VALUE`/`DISCHARGE_ACTIVE_VALUE`, `MQTT_MAINTENANCE`/`MQTT_STATS_INTERVAL`.
 `ZENDURE_SUPERVISED` (env only) answers whether a supervisor restarts the daemon (the
-maintenance restart is refused otherwise). Required: `MQTT_SERVER`. Missing local
+maintenance restart is refused otherwise; Kubernetes and containers are detected, a systemd
+unit has to set it, as the one of `script/install.sh` does). Required: `MQTT_SERVER`. Missing local
 devices or cloud token is non-fatal — the daemon starts and stays idle. `config.yaml` holds
 credentials and is gitignored.
 

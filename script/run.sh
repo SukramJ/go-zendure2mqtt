@@ -99,6 +99,19 @@ export ZENDURE_DEBUG="$(bashio::config 'debug')"
 # the UI (the daemon's 127.0.0.1 default is unreachable from the proxy).
 export ZENDURE_WEB_ENABLE="$(bashio::config 'web_enable')"
 export ZENDURE_WEB_BIND="0.0.0.0:8080"
+# Ingress connects from the Supervisor's address and passes on the name Home
+# Assistant is opened by, so the page answers any name from there.
+export ZENDURE_WEB_TRUSTED_PROXIES="172.30.32.2/32"
+if bashio::config.has_value 'web_user'; then
+  export ZENDURE_WEB_USER="$(bashio::config 'web_user')"
+fi
+# Without a password the page serves Ingress only, also when a host port is
+# mapped. The daemon refuses a user without a password and the reverse.
+if bashio::config.has_value 'web_password'; then
+  export ZENDURE_WEB_PASSWORD="$(bashio::config 'web_password')"
+else
+  export ZENDURE_WEB_ALLOWED_PEERS="172.30.32.2/32"
+fi
 
 # --- LOCAL_DEVICES (a list — env overrides only carry scalars) ---
 # Write a generated config file holding just the device list; the scalar
