@@ -30,7 +30,12 @@ type writeRecorder struct {
 	fail error
 	// onWrite, when set, runs before a write is recorded.
 	onWrite func()
+	// unconfirmed makes it a transport whose writes have no answer: no error
+	// says nothing about the unit.
+	unconfirmed bool
 }
+
+func (w *writeRecorder) WritesConfirmed() bool { return !w.unconfirmed }
 
 func (w *writeRecorder) Write(_ context.Context, _ source.Device, props map[string]any) error {
 	w.mu.Lock()

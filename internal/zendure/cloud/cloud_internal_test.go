@@ -238,3 +238,11 @@ func TestCloudReportsReachability(t *testing.T) {
 		t.Errorf("events = %q, want %q", got, want)
 	}
 }
+
+// A write is a QoS 0 publish, so no error must not be read as "arrived".
+func TestWritesAreNotConfirmed(t *testing.T) {
+	var b source.Backend = New("", false, nil)
+	if b.WritesConfirmed() {
+		t.Error("the cloud says that its writes are confirmed")
+	}
+}

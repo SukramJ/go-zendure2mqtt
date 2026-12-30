@@ -162,6 +162,8 @@ func (b *goldenBackend) Read(context.Context, source.Device) (*model.Report, err
 	return nil, context.Canceled
 }
 
+func (b *goldenBackend) WritesConfirmed() bool { return true }
+
 func (b *goldenBackend) Write(context.Context, source.Device, map[string]any) error { return nil }
 
 // goldenCatalog loads the catalog the daemon ships, not a test catalog.

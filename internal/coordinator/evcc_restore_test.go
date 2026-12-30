@@ -103,6 +103,34 @@ func TestEVCCTimeoutRunsOnOverARestart(t *testing.T) {
 	r.wantMode(t, "normal")
 }
 
+// With a timeout the time of evcc's last command is stored, but not for every
+// repeat: once per quarter of the timeout is enough.
+func TestEVCCRepeatedModeIsStoredNowAndThen(t *testing.T) {
+	const timeout = 2 * time.Minute
+	dir := t.TempDir()
+	r := newEVCCRigIn(t, dir, timeout)
+	r.report(t, discharging())
+	r.mode(t, "charge")
+	stored := func() time.Time {
+		st, _, err := evccstore.New(dir).Load(goldenUnit().SN, goldenCatalog(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.LastCommand
+	}
+	first := r.now
+	for _, step := range []struct {
+		after time.Duration
+		want  time.Duration
+	}{{10 * time.Second, 0}, {29 * time.Second, 0}, {30 * time.Second, 30 * time.Second}, {50 * time.Second, 30 * time.Second}} {
+		r.now = first.Add(step.after)
+		r.mode(t, "charge")
+		if got := stored(); !got.Equal(first.Add(step.want)) {
+			t.Errorf("after %s: stored %s, want %s", step.after, got.Sub(first), step.want)
+		}
+	}
+}
+
 // A clock that was set back does not hold the mode for longer than the timeout.
 func TestEVCCTimeoutAfterTheClockWasSetBack(t *testing.T) {
 	const timeout = time.Minute
@@ -303,7 +331,7 @@ func TestEVCCStateIsSavedBeforeTheWrite(t *testing.T) {
 	store := evccstore.New(dir)
 	var states []evccstore.State
 	r.backend.onWrite = func() {
-		st, _, err := store.Load(goldenUnit().SN)
+		st, _, err := store.Load(goldenUnit().SN, goldenCatalog(t))
 		if err != nil {
 			t.Error(err)
 		}
@@ -459,7 +487,7 @@ func TestEVCCStateThatCannotBeSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.coord.evccFallback(t.Context(), 0)
-	if st, ok, err := evccstore.New(dir).Load(goldenUnit().SN); err != nil || !ok || st.Applied != evcc.ModeCharge {
+	if st, ok, err := evccstore.New(dir).Load(goldenUnit().SN, goldenCatalog(t)); err != nil || !ok || st.Applied != evcc.ModeCharge {
 		t.Errorf("state after the directory is there = %+v, %v, %v", st, ok, err)
 	}
 }

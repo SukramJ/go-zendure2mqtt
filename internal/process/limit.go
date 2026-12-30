@@ -21,8 +21,9 @@ import (
 // shipped zendure.yaml maps 27 properties, the longest name has 15 bytes. The
 // report of a SolarFlow 2400 AC the tests use (goldenReport in
 // internal/coordinator) has one pack with 8 values, one of them without an
-// entry, and only numbers as values; two packs are the most any test has. How
-// many packs a unit can carry is not recorded here.
+// entry, and only numbers as values. Two valid packs are the most any other
+// test report has, apart from the tests of these limits. How many packs a unit
+// can carry is not recorded here.
 const (
 	// MaxUnknownProperties is how many properties without a catalog entry a
 	// unit may have.

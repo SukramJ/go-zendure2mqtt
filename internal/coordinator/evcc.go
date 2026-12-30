@@ -32,8 +32,11 @@ import (
 // were before the first of them.
 //
 // The bridge holds a mode from the moment it is about to write it until the
-// unit has confirmed the write that restores the earlier settings. A write
-// without an answer may have arrived, so it changes neither end of that. The
+// unit has confirmed the write that restores the earlier settings. What
+// confirms a write depends on the transport
+// ([source.Controller.WritesConfirmed]): the unit's answer to it, or, where a
+// write has none, a report that shows the settings. A write without a
+// confirmation may have arrived, so it changes neither end of that. The
 // state is on disk (internal/evccstore) before the unit is written to, so a
 // restart goes on where the bridge stopped, the timeout included. Without a
 // file the bridge restores the settings when it stops.
@@ -50,8 +53,10 @@ type evccPlane struct {
 type evccUnit struct {
 	// props merges the profile's properties of every report, so a cloud
 	// report that carries only the changed ones still leaves the full picture.
-	// A property whose last write had no answer is missing until the next
-	// report.
+	// A property whose last write is not confirmed is missing until a report
+	// has it. A report the unit sent before the write arrived cannot be told
+	// apart: the code knows neither whose clock its timestamp is nor what its
+	// message id refers to.
 	props map[string]any
 	// wanted is the battery mode last accepted, applied the same once the
 	// unit has confirmed it and "" before.
@@ -63,7 +68,8 @@ type evccUnit struct {
 	// sent are the properties the bridge has written, or tried to, since
 	// saved was taken. `normal` writes them back whatever the unit reports —
 	// a report may have been read before the write arrived — and no others: a
-	// change to those is somebody else's choice.
+	// change to those is somebody else's choice. Where only reports confirm a
+	// write, [Coordinator.settle] takes out what they have shown.
 	sent map[string]bool
 	// lastCmd is when evcc last sent a batterymode, for the fallback.
 	lastCmd time.Time
@@ -95,7 +101,7 @@ func (c *Coordinator) evccUnit(sn string) *evccUnit {
 	if c.deps.EVCCStore == nil {
 		return u
 	}
-	st, found, err := c.deps.EVCCStore.Load(sn)
+	st, found, err := c.deps.EVCCStore.Load(sn, c.deps.Catalog)
 	if err != nil {
 		c.logger.Warn("coordinator.evcc_state_unreadable", slog.String("sn", sn), slog.String("err", err.Error()))
 	}
@@ -118,7 +124,7 @@ func (c *Coordinator) evccUnit(sn string) *evccUnit {
 		slog.String("wanted", string(st.Wanted)), slog.String("applied", string(st.Applied)))
 	if !c.deps.Cfg.EVCCEnable {
 		c.logger.Info("coordinator.evcc_disabled_while_held", slog.String("sn", sn))
-		u.wanted = evcc.ModeNormal // nobody is left to send it
+		u.wanted, u.applied = evcc.ModeNormal, "" // nobody is left to send it
 	}
 	return u
 }
@@ -138,11 +144,12 @@ func (c *Coordinator) persistEVCC(sn string, u *evccUnit) {
 			}
 		}
 	}
-	// Without a timeout nothing reads the time of the last command, so a
-	// repeated mode costs no write to the disk.
+	// Only the timeout reads the time of the last command, and only roughly, so
+	// a repeated mode costs a write to the disk once per quarter of it.
+	timeout := c.deps.Cfg.EVCCBatteryModeTimeoutDuration()
 	same := u.disk.Wanted == st.Wanted && u.disk.Applied == st.Applied &&
 		maps.Equal(u.disk.Restore, st.Restore) && slices.Equal(u.disk.Sent, st.Sent) &&
-		(c.deps.Cfg.EVCCBatteryModeTimeout == 0 || u.disk.LastCommand.Equal(st.LastCommand))
+		(timeout == 0 || st.LastCommand.Sub(u.disk.LastCommand).Abs() < timeout/4)
 	if same {
 		u.unsaved = false
 		return
@@ -169,12 +176,56 @@ func (c *Coordinator) leftForced(u *evccUnit) bool {
 	return !u.known && evcc.Forced(u.props, c.deps.Cfg.ChargeActiveW())
 }
 
-// publishEVCC publishes the profile values a report yields, and the unit's
-// battery mode.
+// settle draws from the unit's reports what they say about the settings owed to
+// it, on a transport whose writes have no answer of their own.
+//
+// A setting that a report shows at its earlier value is no longer owed, so
+// `normal` does not write it again. That matters for a unit that reports a
+// setting only when it changes: it would never confirm the same value twice.
+// Only while a mode other than normal is not confirmed yet do reports settle
+// nothing, they may be from before it.
+func (c *Coordinator) settle(sn string, u *evccUnit) {
+	if u.saved == nil || c.deps.Backend.WritesConfirmed() || (u.applied == "" && u.wanted != evcc.ModeNormal) {
+		return
+	}
+	owed, changed := false, false
+	for k := range u.sent {
+		v, ok := u.saved[k]
+		switch {
+		case !ok: // never reported, so nothing to restore
+		case evcc.Diff(map[string]any{k: v}, u.props) == nil:
+			delete(u.sent, k)
+			changed = true
+		default:
+			owed = true
+		}
+	}
+	switch {
+	case !owed && u.wanted == evcc.ModeNormal:
+		c.restored(sn, u)
+	case changed:
+		c.persistEVCC(sn, u)
+	}
+}
+
+// restored ends the last mode: the unit has its own settings again.
+func (c *Coordinator) restored(sn string, u *evccUnit) {
+	u.applied, u.saved = evcc.ModeNormal, nil
+	clear(u.sent)
+	c.persistEVCC(sn, u)
+}
+
+// publishEVCC takes up a report: it confirms what was written, and publishes
+// the profile values the report yields and the unit's battery mode. With
+// EVCC_ENABLE off it only follows a unit that is still owed its settings.
 func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report *model.Report) {
 	p := c.evcc
 	p.mu.Lock()
 	u := c.evccUnit(dev.SN)
+	if !c.deps.Cfg.EVCCEnable && u.saved == nil {
+		p.mu.Unlock()
+		return
+	}
 	if report != nil {
 		evcc.Merge(u.props, report.Properties)
 	}
@@ -185,15 +236,19 @@ func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report
 		u.known = true
 		c.persistEVCC(dev.SN, u)
 	case u.applied == "" && u.wanted != evcc.ModeNormal:
-		// The write without an answer has arrived if the unit reports it all.
+		// The unconfirmed write has arrived if the unit reports it all.
 		if target, err := evcc.Target(u.wanted, u.props, c.deps.Cfg.ChargeActiveW()); err == nil && evcc.Diff(target, u.props) == nil {
 			u.applied = u.wanted
 			c.persistEVCC(dev.SN, u)
 		}
 	}
+	c.settle(dev.SN, u)
 	values := evcc.Derive(u.props)
 	mode := c.shownMode(u)
 	p.mu.Unlock()
+	if !c.deps.Cfg.EVCCEnable {
+		return
+	}
 
 	for _, v := range values {
 		c.publishState(ctx, c.topics.EVCCStatus(dev.SN, v.Role, v.Key), v.Value)
@@ -306,11 +361,12 @@ const (
 
 // applyBatteryMode moves one unit to the mode evcc sent.
 //
-// The first mode out of `normal` saves the controlled properties;
-// `normal` writes them back and forgets them. Each step writes only what the
-// unit does not already report ([evcc.Diff]), so evcc re-sending an unchanged
-// mode costs no write — and a unit that drifted (a change in the Zendure app)
-// is put back on the next re-send.
+// The first mode out of `normal` saves the controlled properties. A mode other
+// than `normal` writes only what the unit does not already report
+// ([evcc.Diff]), so evcc re-sending a confirmed mode costs no write — and a unit
+// that drifted (a change in the Zendure app) is put back on the next re-send.
+// `normal` writes back the properties the bridge has written, whatever the unit
+// reports ([evccUnit.sent]), and forgets them once that is confirmed.
 func (c *Coordinator) applyBatteryMode(ctx context.Context, dev source.Device, mode evcc.Mode) error {
 	// The write ends when the daemon stops; what it leaves open is on disk or
 	// restored by stopEVCC.
@@ -338,12 +394,13 @@ func (c *Coordinator) changeMode(ctx context.Context, dev source.Device, change 
 	from := c.shownMode(u)
 	write, err := change(u)
 	mode, wanted, values := c.shownMode(u), u.wanted, evcc.Derive(u.props)
+	confirmed := err == nil && u.applied == u.wanted
 	p.mu.Unlock()
 
 	if from != mode || write != nil {
 		c.logger.Info("coordinator.evcc_batterymode",
 			slog.String("sn", dev.SN), slog.String("from", string(from)), slog.String("to", string(wanted)),
-			slog.Int("written", len(write)), slog.Bool("confirmed", err == nil))
+			slog.Int("written", len(write)), slog.Bool("confirmed", confirmed))
 	}
 	c.showMode(ctx, dev.SN, values, mode)
 	if write != nil && c.runCtx != nil {
@@ -377,8 +434,8 @@ func (c *Coordinator) forceUnit(ctx context.Context, dev source.Device, u *evccU
 	}
 	u.saved, u.wanted, u.known = saved, mode, true
 	write, err = c.writeMode(ctx, dev, u, write)
-	if err != nil {
-		return write, err
+	if err != nil || (write != nil && !c.deps.Backend.WritesConfirmed()) {
+		return write, err // publishEVCC confirms it
 	}
 	u.applied = mode
 	c.persistEVCC(dev.SN, u)
@@ -386,7 +443,7 @@ func (c *Coordinator) forceUnit(ctx context.Context, dev source.Device, u *evccU
 }
 
 // restoreUnit writes back what u had before the first mode, and forgets it
-// once the unit has confirmed.
+// once the unit has confirmed, here or in [Coordinator.settle].
 func (c *Coordinator) restoreUnit(ctx context.Context, dev source.Device, u *evccUnit) (map[string]any, error) {
 	if u.saved == nil {
 		if c.leftForced(u) {
@@ -398,17 +455,15 @@ func (c *Coordinator) restoreUnit(ctx context.Context, dev source.Device, u *evc
 	maps.DeleteFunc(write, func(k string, _ any) bool { return !u.sent[k] })
 	u.wanted, u.applied, u.lastTry = evcc.ModeNormal, "", c.evcc.now()
 	write, err := c.writeMode(ctx, dev, u, write)
-	if err != nil {
+	if err != nil || (write != nil && !c.deps.Backend.WritesConfirmed()) {
 		return write, err
 	}
-	u.applied, u.saved = evcc.ModeNormal, nil
-	clear(u.sent)
-	c.persistEVCC(dev.SN, u)
+	c.restored(dev.SN, u)
 	return write, nil
 }
 
 // writeMode writes props to dev, with u on disk before that, and returns them;
-// nil when there is nothing to write. Without a good answer the unit may have
+// nil when there is nothing to write. Without a confirmation the unit may have
 // either value, so u.props then has neither.
 func (c *Coordinator) writeMode(ctx context.Context, dev source.Device, u *evccUnit, props map[string]any) (map[string]any, error) {
 	for k := range props {
@@ -424,9 +479,11 @@ func (c *Coordinator) writeMode(ctx context.Context, dev source.Device, u *evccU
 	if err := c.deps.Backend.Write(wctx, dev, props); err != nil {
 		return props, err
 	}
-	// Optimistic until the re-read: a re-send before it must not write
-	// again.
-	maps.Copy(u.props, props)
+	if c.deps.Backend.WritesConfirmed() {
+		// The unit's answer stands for a report until the re-read: a re-send
+		// before it must not write again.
+		maps.Copy(u.props, props)
+	}
 	return props, nil
 }
 
@@ -450,7 +507,7 @@ func (c *Coordinator) evccFallback(ctx context.Context, timeout time.Duration) {
 		if u.lastCmd.After(now) {
 			u.lastCmd = now // the clock was set back since
 		}
-		expired[sn] = timeout > 0 && now.Sub(u.lastCmd) >= timeout
+		expired[sn] = timeout > 0 && u.wanted != evcc.ModeNormal && now.Sub(u.lastCmd) >= timeout
 		if (u.wanted == evcc.ModeNormal || expired[sn]) && now.Sub(u.lastTry).Abs() >= c.evccRetryAfter(sn) {
 			due = append(due, sn)
 		}

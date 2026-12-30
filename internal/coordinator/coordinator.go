@@ -708,13 +708,8 @@ func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *mo
 			written++
 		}
 	}
-	switch {
-	case c.deps.Cfg.EVCCEnable:
+	if c.evcc != nil {
 		c.publishEVCC(ctx, dev, report)
-	case c.evcc != nil:
-		c.evcc.mu.Lock()
-		c.evccUnit(dev.SN) // a unit learned from the cloud reads its file here
-		c.evcc.mu.Unlock()
 	}
 	// written is reported beside points because the gap between them is the
 	// measurable effect of the dedup gate: this bridge polls every 15s and
