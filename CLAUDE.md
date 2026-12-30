@@ -249,8 +249,8 @@ Inbound `set`: the command router → `handleSet` → `applySet`: virtual switch
   read `…/properties/report`, publish control to `iot/…/properties/write`. Its own **event-driven, stability-aware reconnect loop**
   (`connectLoop` on `TCPClient.ConnectionLost()`): occasional drops recover in ~1 s, a
   flapping broker is throttled 1→2→…→30 s. `CLOUD_TLS_VERIFY` (default false) toggles strict
-  cert verification, which fails on every system: the broker's certificate does not prove whose it
-  is (docs/konzept.md). **Caveat:** in the tests the
+  cert verification, which failed when it was measured (from Linux, 2026-12-30): the broker's
+  certificate does not prove whose it is (docs/konzept.md). **Caveat:** in the tests the
   cloud ended the session every ~1 s (why is not verified), so cloud mode trickles telemetry; prefer local.
 
 ### Catalog & process (`zendure.yaml`, `internal/catalog`, `internal/process`)

@@ -361,11 +361,12 @@ const (
 
 // applyBatteryMode moves one unit to the mode evcc sent.
 //
-// The first mode out of `normal` saves the controlled properties;
-// `normal` writes them back and forgets them. Each step writes only what the
-// unit does not already report ([evcc.Diff]), so evcc re-sending an unchanged
-// mode costs no write — and a unit that drifted (a change in the Zendure app)
-// is put back on the next re-send.
+// The first mode out of `normal` saves the controlled properties. A mode other
+// than `normal` writes only what the unit does not already report
+// ([evcc.Diff]), so evcc re-sending a confirmed mode costs no write — and a unit
+// that drifted (a change in the Zendure app) is put back on the next re-send.
+// `normal` writes back the properties the bridge has written, whatever the unit
+// reports ([evccUnit.sent]), and forgets them once that is confirmed.
 func (c *Coordinator) applyBatteryMode(ctx context.Context, dev source.Device, mode evcc.Mode) error {
 	// The write ends when the daemon stops; what it leaves open is on disk or
 	// restored by stopEVCC.

@@ -179,12 +179,11 @@ implementiert (auf dem Client von go-mqtt, mit eigener Reconnect-Schleife; Login
 testbar via `zendure2mqtt-util cloud-login`).
 
 **TLS-Hinweis:** Die Verbindung zum Zendure-Cloud-Broker ist verschlüsselt,
-aber das Zertifikat des Brokers **belegt nicht, wem es gehört** (geprüft am
-2026-12-30 von Linux aus). Die Bridge kann also nicht feststellen, ob sie mit
-Zendure spricht. Eine strenge Prüfung (`CLOUD_TLS_VERIFY: true`) scheitert auf
-jedem System, solange der Broker dieses Zertifikat zeigt; der Default bleibt
-`false`. Eine weitere Option dafür gibt es bewusst nicht: ändern kann das nur
-Zendure. Wer die Gewissheit braucht, nimmt den lokalen Transport.
+aber das Zertifikat des Brokers **belegt nicht, wem es gehört**. Gemessen am
+2026-12-30 von Linux aus: Die strenge Prüfung (`CLOUD_TLS_VERIFY: true`)
+scheiterte. Die Bridge kann also nicht feststellen, ob sie mit Zendure spricht.
+Andere Systeme sind nicht gemessen. Der Default bleibt `false`. Eine weitere
+Option dafür gibt es bewusst nicht: ändern kann das nur Zendure. Wer die Gewissheit braucht, nimmt den lokalen Transport.
 
 **Reconnect-Härtung:** Das Cloud-Backend fährt eine eigene, **ereignisgetriebene
 stabilitätsbewusste** Reconnect-Schleife (statt der generischen Lifecycle):
