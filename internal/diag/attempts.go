@@ -39,6 +39,9 @@ type Attempts struct {
 	// below 1 means 1. The local backend marks a unit unreachable after
 	// two missed polls, and one miss is no failure.
 	FailAfter int
+	// Identify, when set, names the installation's identifiers in every
+	// report, beside those of the attempt.
+	Identify func(*diagreport.Recorder)
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 
@@ -98,6 +101,9 @@ func (a *Attempts) Attempt(at source.Attempt) func(error) {
 		}
 		begin.Subject, begin.Model = at.Subject, at.Model
 		rec := a.Store.Begin(diagreport.KindConnection, begin)
+		if a.Identify != nil {
+			a.Identify(rec)
+		}
 		if ids := nonEmpty(at.Identifiers); len(ids) > 0 {
 			rec.Identify("device", ids...)
 		}

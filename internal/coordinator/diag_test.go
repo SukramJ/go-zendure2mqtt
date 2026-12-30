@@ -117,6 +117,34 @@ func TestCommandReportCodes(t *testing.T) {
 	}
 }
 
+// A command report names the broker, the login and the battery packs for the
+// public variant.
+func TestCommandReportNamesNobody(t *testing.T) {
+	shortFollow(t, time.Millisecond)
+	r := newCommandRig(t)
+	st := withReports(t, r)
+	r.coord.deps.Cfg.MQTTServer, r.coord.deps.Cfg.MQTTLogin = "brokerbox", "kimlogin"
+	rep := goldenReport()
+	names := append(slices.Collect(maps.Keys(packIndex(rep))), "brokerbox", "kimlogin")
+	if len(names) < 3 {
+		t.Fatal("the golden report has no pack")
+	}
+	r.coord.publish(t.Context(), goldenUnit(), rep)
+	r.coord.deps.Backend = &failWriter{
+		goldenBackend: r.backend.goldenBackend, err: errors.New("no way to " + strings.Join(names, " or ")),
+	}
+	r.set(t, "config/ac_mode", "discharge")
+	issue := waitReport(t, st, diagreport.KindCommand, 1).Issue()
+	for _, n := range names {
+		if strings.Contains(issue, n) {
+			t.Errorf("the issue carries %q", n)
+		}
+	}
+	if !strings.Contains(issue, "no way to") {
+		t.Errorf("the error is missing:\n%s", issue)
+	}
+}
+
 // A command report carries the property as the unit's last report has it,
 // and a unit has one command report open at a time.
 func TestCommandReportReadbackAndOnePerUnit(t *testing.T) {

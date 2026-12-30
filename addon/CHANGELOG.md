@@ -5,6 +5,15 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## Unreleased
+
+New options `web_user` and `web_password`. Without them the web UI is served
+through Ingress only, also when you assign a host port in the Network section;
+to open it by that port, set both, and Ingress then asks for them too. With only
+one of them set the add-on stops at start with a message. Diagnostic reports for
+an issue also hash the broker's host and the logins. An open page connects again
+by itself after a restart of the add-on.
+
 ## 1.1.0
 
 A diagnostic report that could not be written to disk opens all the same,

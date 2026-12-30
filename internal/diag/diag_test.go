@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -244,6 +245,53 @@ func TestAttemptsReportRules(t *testing.T) {
 	}
 	if triggers["start"] != 1 || triggers["drop"] != 1 {
 		t.Fatalf("cloud triggers %v", triggers)
+	}
+}
+
+// The issue text of a report holds no name of the installation, also where
+// no pattern finds it: a host or a login in the middle of a sentence. Names
+// every installation has stay readable.
+func TestIssueHoldsNoNameOfTheInstallation(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "kim-doe")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfg := &config.Config{
+		MQTTServer: "brokerbox", MQTTLogin: "kimlogin", WebUser: "kimweb", WebAllowedHosts: config.StringList{"pagebox"},
+		MQTTTopic:    config.TopicRoot,
+		LocalDevices: []config.LocalDevice{{SN: "SNkim", Host: "solarbox", DeviceName: "Kims Battery"}},
+	}
+	host, _ := os.Hostname()
+	names := append(particular(host),
+		"brokerbox", "kimlogin", "kimweb", "pagebox", "SNkim", "solarbox", "Kims Battery", home, "kim-doe")
+	cause := errors.New("zendure mqtt start failed with " + strings.Join(names, " and "))
+
+	st, _ := memReports(t)
+	rec := st.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
+	IdentifyConfig(rec, cfg)
+	rec.Step(StepMQTT).End(cause)
+	startup := rec.Finish(cause)
+
+	a := &Attempts{Store: st, Identify: func(r *diagreport.Recorder) { IdentifyConfig(r, cfg) }}
+	a.Attempt(source.Attempt{Subject: cloud.Subject, Step: StepLogin})(cause)
+	for kind, r := range map[string]*diagreport.Report{
+		"startup": startup, "connection": waitReports(t, st, diagreport.KindConnection, 1)[0],
+	} {
+		full, err := r.JSON(diagreport.Full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issue := r.Issue()
+		for _, n := range names {
+			if !strings.Contains(string(full), n) {
+				t.Errorf("%s: the full report lacks %q: the test proves nothing", kind, n)
+			}
+			if strings.Contains(issue, n) {
+				t.Errorf("%s: the issue carries %q", kind, n)
+			}
+		}
+		if !strings.Contains(issue, "zendure mqtt start failed") {
+			t.Errorf("%s: a common name was hashed:\n%s", kind, issue)
+		}
 	}
 }
 

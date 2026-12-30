@@ -153,6 +153,17 @@ type Config struct {
 	WebBind     string `yaml:"WEB_BIND"`
 	WebUser     string `yaml:"WEB_USER"`
 	WebPassword string `yaml:"WEB_PASSWORD"`
+	// WebAllowedHosts are the names the page is opened by, without port;
+	// without credentials it answers only these, its IP address,
+	// localhost and the name in WEB_BIND.
+	WebAllowedHosts StringList `yaml:"WEB_ALLOWED_HOSTS"`
+	// WebTrustedProxies are the addresses or CIDR prefixes of proxies that
+	// sign their users in and may name any host, such as Home Assistant's
+	// Ingress.
+	WebTrustedProxies StringList `yaml:"WEB_TRUSTED_PROXIES"`
+	// WebAllowedPeers are the addresses or CIDR prefixes that may connect
+	// at all; empty means every address.
+	WebAllowedPeers StringList `yaml:"WEB_ALLOWED_PEERS"`
 
 	// --- Localisation ---
 	// Language selects the HA display language: "en" (default) or "de". It

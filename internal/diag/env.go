@@ -4,9 +4,11 @@
 package diag
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SukramJ/go-bridgeui/diagreport"
@@ -100,6 +102,51 @@ func Environment(cfg func() *config.Config) func() []diagreport.Attr {
 // redactor must know: the app token, its app key and the two passwords.
 func Secrets(cfg *config.Config, appKey string) []string {
 	return []string{cfg.CloudAppToken, appKey, cfg.MQTTPassword, cfg.WebPassword}
+}
+
+// IdentifyMachine names in rec the computer the bridge runs on and its user:
+// the host name, the home directory and the name in it. A path in the log,
+// --config among them, may have both.
+func IdentifyMachine(rec *diagreport.Recorder) {
+	host, _ := os.Hostname()
+	rec.Identify("host", particular(host)...)
+	if home, err := os.UserHomeDir(); err == nil && home != "/" && home != "/root" {
+		rec.Identify("file", home)
+		rec.Identify("name", particular(filepath.Base(home))...)
+	}
+}
+
+// IdentifyConfig names in rec what the public variant has to hash and no
+// pattern can find: this machine's names, and those the configuration holds.
+func IdentifyConfig(rec *diagreport.Recorder, cfg *config.Config) {
+	IdentifyMachine(rec)
+	bind, _, _ := net.SplitHostPort(cfg.WebBind)
+	rec.Identify("host", particular(cfg.MQTTServer, bind)...)
+	rec.Identify("host", particular(cfg.WebAllowedHosts...)...)
+	rec.Identify("name", particular(cfg.MQTTLogin, cfg.WebUser)...)
+	rec.Identify("topic", particular(cfg.MQTTTopic)...)
+	rec.Identify("file", particular(cfg.MQTTTLSCA)...)
+	for _, d := range cfg.LocalDevices {
+		rec.Identify("device", particular(d.SN, d.Host, d.DeviceName)...)
+	}
+}
+
+// common are names every installation may have. They identify nobody, and
+// hashing them would make the log's own names unreadable.
+var common = map[string]bool{
+	"": true, "localhost": true, "mqtt": true, "mosquitto": true, "core-mosquitto": true,
+	"homeassistant": true, "nonroot": true, config.TopicRoot: true, appName: true,
+}
+
+// particular leaves out the common names.
+func particular(names ...string) []string {
+	var out []string
+	for _, n := range names {
+		if n = strings.TrimSpace(n); !common[strings.ToLower(n)] {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // SecretKeys are the attribute keys that carry a secret, beside the

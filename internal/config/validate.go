@@ -107,6 +107,7 @@ func Validate(c *Config) error {
 		if (c.WebUser == "") != (c.WebPassword == "") {
 			add("WEB_USER and WEB_PASSWORD must both be set or both be empty")
 		}
+		validateWebAccess(c, add)
 	}
 
 	// --- Localisation ---

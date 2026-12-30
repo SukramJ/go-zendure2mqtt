@@ -5,6 +5,8 @@ package coordinator
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,13 +47,21 @@ func (c *Coordinator) device(sn string) (source.Device, bool) {
 	return d, ok
 }
 
-// identify names dev's identifiers in rec.
-func identify(rec *diagreport.Recorder, dev source.Device) {
+// identify names the configuration's identifiers, dev's and its battery
+// packs' serials in rec.
+func (c *Coordinator) identify(rec *diagreport.Recorder, dev source.Device) {
+	diag.IdentifyConfig(rec, c.deps.Cfg)
 	ids := make([]string, 0, 4)
 	for _, id := range []string{dev.SN, dev.DeviceName, dev.DeviceID, dev.Address} {
 		if id != "" {
 			ids = append(ids, id)
 		}
+	}
+	c.lastMu.Lock()
+	lr := c.last[dev.SN]
+	c.lastMu.Unlock()
+	if lr.report != nil {
+		ids = append(ids, slices.Collect(maps.Keys(packIndex(lr.report)))...)
 	}
 	rec.Identify("device", ids...)
 }
@@ -78,11 +88,10 @@ func (c *Coordinator) reportCommand(sn, topic, payload, event string, err error)
 	rec := c.deps.Reports.Begin(diagreport.KindCommand, diagreport.Begin{
 		Subject: sn, Model: dev.Model, Trigger: "set", History: commandHistory, KeepLog: true,
 	})
-	if known {
-		identify(rec, dev)
-	} else {
-		rec.Identify("device", sn)
+	if !known {
+		dev.SN = sn
 	}
+	c.identify(rec, dev)
 	st := rec.Step(diag.StepSet,
 		diagreport.Attr{Key: "topic", Value: topic},
 		diagreport.Attr{Key: "payload", Value: payload},

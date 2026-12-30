@@ -6,8 +6,13 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	hagomqtt "sukramj.dev/go-hamqtt/publisher/gomqtt"
 	"sukramj.dev/go-mqtt"
 )
@@ -126,6 +131,54 @@ func TestMQTTSessionSubscribeBypassesBreaker(t *testing.T) {
 	}
 	if len(sub.unsubscribed) != 1 || sub.unsubscribed[0] != "zendure/set/+/+/+" {
 		t.Fatalf("unsubscriber saw %v, want [zendure/set/+/+/+]", sub.unsubscribed)
+	}
+}
+
+// A start that fails leaves a report whose issue text names neither the
+// broker nor the login, whether the configuration was refused or a later
+// step failed.
+func TestFailedStartNamesNobody(t *testing.T) {
+	const base = "LOCAL_DEVICES: [{SN: SNkim, HOST: solarbox}]\nMQTT_LOGIN: kimlogin\nMQTT_PASSWORD: pw-1234567\n"
+	for name, yaml := range map[string]string{
+		"config refused": base + "MQTT_SERVER: brokerbox\nWEB_ENABLE: true\nWEB_ALLOWED_HOSTS: [\"brokerbox:8883\", kimlogin/]\n",
+		"no CA file":     base + "MQTT_SERVER: brokerbox\nMQTT_TLS: true\nMQTT_TLS_CA: missing/brokerbox-kimlogin.pem\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("ZENDURE_DATA_DIR", dir)
+			path := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			capture := diagreport.NewCapture(slog.DiscardHandler, diagreport.CaptureOptions{Redactor: diagreport.NewRedactor()})
+			if err := run(path, "../../zendure.yaml", slog.New(capture), new(slog.LevelVar), capture); err == nil {
+				t.Fatal("run succeeded")
+			}
+			st, err := diagreport.Open(diagreport.Options{Dir: filepath.Join(dir, "diagreports")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := st.List(diagreport.KindStartup)
+			if len(l) != 1 {
+				t.Fatalf("%d start reports", len(l))
+			}
+			r, err := st.Get(l[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := r.JSON(diagreport.Full)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(full), "brokerbox") || strings.Contains(string(full), "pw-1234567") {
+				t.Errorf("the full report lacks the broker or carries the password:\n%s", full)
+			}
+			for _, s := range []string{"brokerbox", "kimlogin", "solarbox", "SNkim"} {
+				if strings.Contains(r.Issue(), s) {
+					t.Errorf("the issue carries %q:\n%s", s, r.Issue())
+				}
+			}
+		})
 	}
 }
 

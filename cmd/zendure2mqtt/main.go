@@ -77,7 +77,8 @@ func main() {
 
 // supervisedEnv is this daemon's explicit answer to "does something restart
 // me after a clean exit": 1/true or 0/false; unset leaves it to
-// [publisher.DetectSupervised].
+// [publisher.DetectSupervised], which knows Kubernetes and a container. The
+// systemd unit of script/install.sh, with Restart=always, sets it.
 const supervisedEnv = config.EnvPrefix + "SUPERVISED"
 
 // run wires dependencies and blocks until the context is cancelled
@@ -93,16 +94,21 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	reports := openReports(logger, capture, &cfgRef, heads.Offer)
 	startup := reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
 	defer func() { startup.Finish(err) }()
+	diag.IdentifyMachine(startup)
 
 	step := startup.Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger)
+	if cfg != nil {
+		// Also one that was refused: the error quotes its values.
+		_, appKey, _ := cloud.DecodeToken(cfg.CloudAppToken)
+		capture.Redactor().AddSecret(diag.Secrets(cfg, appKey)...)
+		diag.IdentifyConfig(startup, cfg)
+	}
 	step.End(err)
 	if err != nil {
 		return err
 	}
 	cfgRef.Store(cfg)
-	_, appKey, _ := cloud.DecodeToken(cfg.CloudAppToken)
-	capture.Redactor().AddSecret(diag.Secrets(cfg, appKey)...)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
@@ -125,7 +131,7 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	defer cancel()
 
 	// --- Backend (local HTTP polling or cloud) ---
-	backend := buildBackend(cfg, logger)
+	backend := buildBackend(cfg, logger, capture.Redactor())
 	if d, ok := backend.(source.Diagnosable); ok {
 		// A unit is unreachable after two missed polls; one cloud
 		// failure is one.
@@ -133,7 +139,10 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		if cfg.IsCloud() {
 			failAfter = 1
 		}
-		d.SetDiagnostics(&diag.Attempts{Store: reports, FailAfter: failAfter})
+		d.SetDiagnostics(&diag.Attempts{
+			Store: reports, FailAfter: failAfter,
+			Identify: func(rec *diagreport.Recorder) { diag.IdentifyConfig(rec, cfg) },
+		})
 	}
 
 	// --- Home Assistant runtime (Last Will, connected, retained configs, sweep) ---
@@ -314,6 +323,10 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 			Language: cfg.Language,
 			Logger:   logger,
 
+			AllowedHosts:   cfg.WebAllowedHosts,
+			TrustedProxies: cfg.WebTrustedProxyPrefixes(),
+			AllowedPeers:   cfg.WebAllowedPeerPrefixes(),
+
 			Reports:    reports,
 			Onboarding: coord.Onboarding(),
 		}, coord)
@@ -335,14 +348,17 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	return err
 }
 
-// buildBackend constructs the transport backend selected by CONNECTION.
-func buildBackend(cfg *config.Config, logger *slog.Logger) source.Backend {
+// buildBackend constructs the transport backend selected by CONNECTION. The
+// cloud's hands the login it receives at run time to redactor.
+func buildBackend(cfg *config.Config, logger *slog.Logger, redactor *diagreport.Redactor) source.Backend {
 	if cfg.IsCloud() {
 		if !cfg.CloudConfigured() {
 			logger.Warn("zendure2mqtt.cloud_token_missing",
 				slog.String("hint", "set CLOUD_APP_TOKEN (from the Zendure app); the bridge stays idle until then"))
 		}
-		return cloud.New(cfg.CloudAppToken, cfg.CloudTLSVerify, logger)
+		b := cloud.New(cfg.CloudAppToken, cfg.CloudTLSVerify, logger)
+		b.OnSecret(redactor.AddSecret)
+		return b
 	}
 	devices := make([]local.DeviceConfig, 0, len(cfg.LocalDevices))
 	for _, d := range cfg.LocalDevices {
@@ -392,7 +408,7 @@ func loadConfig(configPath string, logger *slog.Logger) (*config.Config, error) 
 	if path == "" {
 		cfg, err := config.Load(strings.NewReader(""), env)
 		if err != nil {
-			return nil, err
+			return cfg, err
 		}
 		logger.Info("zendure2mqtt.config_loaded", slog.String("path", "(environment only)"))
 		logConfigWarnings(cfg, logger)
@@ -400,7 +416,7 @@ func loadConfig(configPath string, logger *slog.Logger) (*config.Config, error) 
 	}
 	cfg, err := config.LoadFile(path, env)
 	if err != nil {
-		return nil, err
+		return cfg, err // refused, but its names are known; see config.Load
 	}
 	logger.Info("zendure2mqtt.config_loaded", slog.String("path", path))
 	logConfigWarnings(cfg, logger)

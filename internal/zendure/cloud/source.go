@@ -53,7 +53,12 @@ type Backend struct {
 	msgID     atomic.Int64
 	observer  source.Observer
 	diag      source.Diagnostics
+	onSecret  func(values ...string)
 }
+
+// OnSecret sets who receives the login of the cloud's broker when the cloud
+// hands it out, before it is used or anything can log it. Set it before Run.
+func (b *Backend) OnSecret(f func(values ...string)) { b.onSecret = f }
 
 // Subject is the cloud session's name in the diagnostic reports and in its
 // log records ("subject" attribute).
@@ -71,11 +76,16 @@ func (b *Backend) SetDiagnostics(d source.Diagnostics) {
 func (b *Backend) attempt(step string) func(error) {
 	b.mu.RLock()
 	d := b.diag
+	ids := make([]string, 0, 1+3*len(b.devices))
+	ids = append(ids, b.creds.ClientID)
+	for _, dev := range b.devices {
+		ids = append(ids, dev.SN, dev.DeviceID, dev.Address)
+	}
 	b.mu.RUnlock()
 	if d == nil {
 		return func(error) {}
 	}
-	return d.Attempt(source.Attempt{Subject: Subject, Step: step})
+	return d.Attempt(source.Attempt{Subject: Subject, Step: step, Identifiers: ids})
 }
 
 func (b *Backend) dropped() {
@@ -176,6 +186,9 @@ func (b *Backend) login(ctx context.Context) error {
 	res, err := Login(ctx, b.http, apiURL, appKey)
 	if err != nil {
 		return err
+	}
+	if b.onSecret != nil {
+		b.onSecret(res.MQTT.Password, res.MQTT.Username)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -51,8 +51,9 @@ func (c *Coordinator) lastOf(sn string) (source.Device, *model.Report, error) {
 // property with an entry and a platform becomes an entity, one with an
 // entry but no platform only a state topic, and one without an entry is
 // published raw under misc — unknown to the catalog.
-func (o *Onboarding) DeviceProfile(_ context.Context, device string) (string, diagreport.DeviceProfile, error) {
+func (o *Onboarding) DeviceProfile(ctx context.Context, device string) (string, diagreport.DeviceProfile, error) {
 	dev, rep, err := o.c.lastOf(device)
+	o.c.identify(diagreport.FromContext(ctx), dev)
 	if err != nil {
 		return "", diagreport.DeviceProfile{}, err
 	}
@@ -192,7 +193,7 @@ func (o *Onboarding) Watch(_ context.Context, device string, rec *diagreport.Rec
 		return nil, 0, nil, err
 	}
 	rec.SetModel(modelOf(dev, rep))
-	identify(rec, dev)
+	o.c.identify(rec, dev)
 	packs := packIndex(rep)
 	last := map[string]string{}
 	var baseline []diagreport.Attr

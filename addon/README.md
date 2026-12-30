@@ -28,7 +28,9 @@ diagnostic web UI.
 After starting, open the add-on's **Web UI** (the side-panel icon, or the
 **Open Web UI** button). It is served through Home Assistant Ingress — no port
 needs to be exposed — and shows every device's live values and the
-bridge/MQTT health, and a control list that writes the unit's settings.
+bridge/MQTT health, and a control list that writes the unit's settings. To open
+it by a port of its own, set `web_user` and `web_password` too (see
+[DOCS.md](DOCS.md)).
 
 ## Images
 

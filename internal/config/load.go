@@ -36,6 +36,10 @@ func (OSEnv) Environ() []string { return os.Environ() }
 
 // Load reads a config from r, applies ZENDURE_* overrides from env, fills
 // defaults, and validates the result.
+//
+// A configuration that does not validate is returned with the error: the
+// report of the failed start has to know its names and secrets. It is not to
+// be run.
 func Load(r io.Reader, env Env) (*Config, error) {
 	var raw map[string]any
 	if err := yaml.NewDecoder(r).Decode(&raw); err != nil {
@@ -69,7 +73,7 @@ func Load(r io.Reader, env Env) (*Config, error) {
 
 	applyDefaults(&cfg)
 	if err := Validate(&cfg); err != nil {
-		return nil, err
+		return &cfg, err
 	}
 	return &cfg, nil
 }
