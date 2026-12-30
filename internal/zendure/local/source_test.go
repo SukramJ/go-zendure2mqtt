@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SukramJ/go-zendure2mqtt/internal/source"
 )
@@ -117,4 +118,31 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 		unit.Close()
 		other.Close()
 	}
+}
+
+// A report says when the bridge asked for it, not when the answer came: a poll
+// and a one-shot read both.
+func TestReportsSayWhenTheyWereRequested(t *testing.T) {
+	var asked time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked = time.Now()
+		_, _ = w.Write([]byte(`{"sn":"UP","properties":{"acMode":1}}`))
+	}))
+	defer srv.Close()
+	b := New([]DeviceConfig{{SN: "UP", Host: strings.TrimPrefix(srv.URL, "http://")}}, 0, nil)
+	dev := b.Devices()[0]
+	check := func(what string, start, requested time.Time) {
+		t.Helper()
+		if requested.Before(start) || requested.After(asked) {
+			t.Errorf("%s: requested at %v, want between %v and %v", what, requested, start, asked)
+		}
+	}
+	start := time.Now()
+	b.pollOnce(t.Context(), dev, func(r source.Reading) { check("poll", start, r.Report.Requested) })
+	start = time.Now()
+	rep, err := b.Read(t.Context(), dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("read", start, rep.Requested)
 }

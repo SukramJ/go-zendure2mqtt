@@ -230,6 +230,15 @@ var controlled = []string{propACMode, propInputLimit, propOutputLimit, propSmart
 // Controlled reports whether a battery mode may write the raw property name.
 func Controlled(name string) bool { return slices.Contains(controlled, name) }
 
+// WithoutControlled is props without the properties a battery mode may write.
+func WithoutControlled(props map[string]any) map[string]any {
+	out := maps.Clone(props)
+	for _, k := range controlled {
+		delete(out, k)
+	}
+	return out
+}
+
 // Forced reports whether props look like a mode other than normal: whether
 // the unit reports everything one of them writes. chargeW is [Target]'s. It
 // cannot tell the bridge's own write from the same settings made elsewhere.

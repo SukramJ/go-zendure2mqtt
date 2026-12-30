@@ -65,6 +65,12 @@
   the unit last reported, unless the mode before is confirmed and had set it to
   the same value. A report from before the first mode could make the
   bridge leave it out and still show the new mode.
+- **Local mode: a report that was overtaken does not count for the evcc battery
+  mode**: the bridge polls a unit and reads it after each write, and the two can
+  overtake each other. The AC mode, limits and `smartMode` of a report it asked
+  for before its last write was answered are left out there, so the settings of
+  a charge do not become the ones `normal` restores. The values of such a report
+  are published as before.
 - **A battery mode waits for the settings it overwrites**: it is refused with a
   warning until the unit has reported them, because `normal` could not restore
   them.

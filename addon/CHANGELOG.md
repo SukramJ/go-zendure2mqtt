@@ -10,7 +10,8 @@ for the full daemon details.
 evcc: `holddischarge` right after `charge` ends the forced charging: the bridge
 puts the unit's AC mode and charge limit back to what they were before it first
 wrote them, after `discharge` too. It used to leave them until `normal`. Not
-verified on a real unit. No option changed.
+verified on a real unit. In local mode a report that a newer write has overtaken
+no longer decides which settings `normal` restores. No option changed.
 
 ## 1.2.0
 
