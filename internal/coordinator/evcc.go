@@ -29,7 +29,8 @@ import (
 // A battery mode is a state the bridge holds, not a property of the unit:
 // `holddischarge`, `charge` and `discharge` overwrite the unit's acMode/
 // inputLimit/outputLimit/smartMode, and `normal` writes back exactly what they
-// were before the first of them.
+// were before the first of them. `holddischarge` is the unit's own settings with
+// outputLimit 0, so after one of the other two it writes back the charging side.
 //
 // The bridge holds a mode from the moment it is about to write it until the
 // unit has confirmed the write that restores the earlier settings. What
@@ -68,8 +69,9 @@ type evccUnit struct {
 	// sent are the properties the bridge has written, or tried to, since
 	// saved was taken. `normal` writes them back whatever the unit reports —
 	// a report may have been read before the write arrived — and no others: a
-	// change to those is somebody else's choice. Where only reports confirm a
-	// write, [Coordinator.settle] takes out what they have shown.
+	// change to those is somebody else's choice. [Coordinator.settle] takes out
+	// what reports have shown at its earlier value: where only reports confirm a
+	// write, and the charging side that `holddischarge` gave back.
 	sent map[string]bool
 	// lastCmd is when evcc last sent a batterymode, for the fallback.
 	lastCmd time.Time
@@ -176,20 +178,40 @@ func (c *Coordinator) leftForced(u *evccUnit) bool {
 	return !u.known && evcc.Forced(u.props, c.deps.Cfg.ChargeActiveW())
 }
 
+// modeTarget is what mode has to write to u: [evcc.Target], and for
+// `holddischarge` the charging side the bridge still owes the unit.
+func (c *Coordinator) modeTarget(u *evccUnit, mode evcc.Mode) (map[string]any, error) {
+	target, err := evcc.Target(mode, u.props, c.deps.Cfg.ChargeActiveW())
+	if err == nil && mode == evcc.ModeHoldDischarge {
+		err = evcc.GiveBack(target, u.saved, u.sent)
+	}
+	return target, err
+}
+
 // settle draws from the unit's reports what they say about the settings owed to
-// it, on a transport whose writes have no answer of their own.
+// it.
 //
 // A setting that a report shows at its earlier value is no longer owed, so
 // `normal` does not write it again. That matters for a unit that reports a
 // setting only when it changes: it would never confirm the same value twice.
 // Only while a mode other than normal is not confirmed yet do reports settle
 // nothing, they may be from before it.
+//
+// On a transport whose writes have an answer that is needed only for the
+// charging side during `holddischarge`, which is the unit's own again: a change
+// somebody makes to it then stays. It takes a report and not just the answer,
+// because one read before the write arrived may still come, and its values must
+// not pass for the unit's own.
 func (c *Coordinator) settle(sn string, u *evccUnit) {
-	if u.saved == nil || c.deps.Backend.WritesConfirmed() || (u.applied == "" && u.wanted != evcc.ModeNormal) {
+	answered := c.deps.Backend.WritesConfirmed()
+	if u.saved == nil || (u.applied == "" && u.wanted != evcc.ModeNormal) || (answered && u.applied != evcc.ModeHoldDischarge) {
 		return
 	}
 	owed, changed := false, false
 	for k := range u.sent {
+		if answered && !evcc.ChargingSide(k) {
+			continue
+		}
 		v, ok := u.saved[k]
 		switch {
 		case !ok: // never reported, so nothing to restore
@@ -237,7 +259,7 @@ func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report
 		c.persistEVCC(dev.SN, u)
 	case u.applied == "" && u.wanted != evcc.ModeNormal:
 		// The unconfirmed write has arrived if the unit reports it all.
-		if target, err := evcc.Target(u.wanted, u.props, c.deps.Cfg.ChargeActiveW()); err == nil && evcc.Diff(target, u.props) == nil {
+		if target, err := c.modeTarget(u, u.wanted); err == nil && evcc.Diff(target, u.props) == nil {
 			u.applied = u.wanted
 			c.persistEVCC(dev.SN, u)
 		}
@@ -417,7 +439,7 @@ func (c *Coordinator) forceUnit(ctx context.Context, dev source.Device, u *evccU
 	if len(u.props) == 0 {
 		return nil, evcc.ErrNotReported
 	}
-	target, err := evcc.Target(mode, u.props, c.deps.Cfg.ChargeActiveW())
+	target, err := c.modeTarget(u, mode)
 	if err != nil {
 		return nil, err
 	}

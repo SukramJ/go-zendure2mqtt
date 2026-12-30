@@ -5,6 +5,13 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## Unreleased
+
+evcc: `holddischarge` right after `charge` or `discharge` puts the unit's AC mode
+and charge limit back to your own settings from before. Until now the settings
+to charge from the grid stayed until `normal`. Not verified on a real unit. No
+option changed.
+
 ## 1.2.0
 
 New options `web_user` and `web_password`. Without them the web UI is served

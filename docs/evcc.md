@@ -47,14 +47,22 @@ knows no energy counter of a unit, so the profile's optional `energy` and
 
 | Mode | Writes |
 | --- | --- |
-| `holddischarge` | `outputLimit` 0 — no discharge; charging stays as it was |
+| `holddischarge` | `outputLimit` 0 — no discharge; charging stays as the unit has it set. After `charge` or `discharge` also `acMode` and `inputLimit`, as they were before the bridge wrote them |
 | `charge` | `acMode` 1 (input), `inputLimit` = the unit's `chargeMaxLimit` (or `CHARGE_ACTIVE_VALUE` when it reports none), `outputLimit` 0 |
 | `discharge` | `acMode` 2 (output), `outputLimit` = the unit's `inverseMaxPower`, `inputLimit` 0 — refused with a warning while the unit reports no `inverseMaxPower` above 0 |
-| `normal` | of `acMode`, `inputLimit`, `outputLimit` and `smartMode` those the bridge has written, exactly as they were before the first other mode |
+| `normal` | of `acMode`, `inputLimit`, `outputLimit` and `smartMode` those the bridge has written and not given back yet, exactly as they were before the first other mode |
 
 The other modes also write `smartMode` 1, so evcc's frequent changes are not
 written to the unit's flash; `normal` restores the previous `smartMode` with
 the rest. evcc's `holdcharge` (4) is refused with a warning.
+
+`holddischarge` means the unit's own settings with `outputLimit` 0, whichever
+mode came before. Right after `charge` the bridge therefore puts `acMode` and
+`inputLimit` back, so by its settings the unit no longer charges from the grid
+because of evcc, and charges from surplus as you had set it. Right after
+`discharge` it is the same the other way round. The tests check what the bridge
+writes; how a real unit behaves on the change from one mode to the other has not
+been verified.
 
 `discharge` is evcc's forced discharge (feed-in when the tariff pays for
 it). Beyond the house's own consumption the unit only feeds into the grid
@@ -68,7 +76,10 @@ back the properties the bridge has written, whatever the unit reports; in cloud
 mode without those the unit has already reported at their earlier value.
 
 A mode is refused with a warning while the unit has not reported the settings
-it would overwrite: `normal` could not restore them.
+it would overwrite: `normal` could not restore them. `holddischarge` is also
+refused if the file below lacks the earlier value of an `acMode` or `inputLimit`
+the bridge has written; the mode before then stays, and `normal` restores the
+settings the file has.
 
 **The way back to normal.** Before the bridge writes a mode, it stores the
 unit's own settings, the wanted mode and the time of the command in the data
@@ -110,9 +121,10 @@ The file is used only if `zendure.yaml` has the values of the settings in it
 (below). If your unit runs with a limit above the shipped `max`, raise it there.
 
 **Settings the bridge did not write stay.** If you change the charge limit
-during `holddischarge`, which does not touch it, `normal` leaves your value. A
-setting the mode did write goes back to its earlier value, also when you
-changed it meanwhile.
+during `holddischarge`, which does not touch it, `normal` leaves your value. The
+same holds for `holddischarge` after `charge` or `discharge`, once a report has
+shown the AC mode or charge limit it put back. A setting the mode did write goes
+back to its earlier value, also when you changed it meanwhile.
 
 **Without a data directory**, or when the file cannot be written (the log says
 `coordinator.evcc_state_in_memory` or `coordinator.evcc_state_not_saved`), all
