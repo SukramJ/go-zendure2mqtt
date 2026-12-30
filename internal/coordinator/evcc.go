@@ -193,8 +193,9 @@ func (c *Coordinator) modeTarget(u *evccUnit, mode evcc.Mode) (map[string]any, e
 // from before the bridge wrote them: on a change of mode those it has written and
 // still owes. One that the mode before has set to the same value stays, provided
 // that mode is confirmed; a unit that reports only changes would not report it
-// again. While evcc repeats a mode the reports count, [Coordinator.writeMode] has
-// dropped the older ones.
+// again. While evcc repeats a mode the reports count: [Coordinator.writeMode]
+// dropped what was known before the write, and a report since then is taken as
+// newer.
 func (c *Coordinator) unitHas(u *evccUnit, mode evcc.Mode, target map[string]any) map[string]any {
 	if u.wanted == mode {
 		return u.props
@@ -419,9 +420,9 @@ const (
 // than `normal` writes only what the unit does not already report
 // ([evcc.Diff]), so evcc re-sending a confirmed mode costs no write — and a unit
 // that drifted (a change in the Zendure app) is put back on the next re-send. On
-// a change of mode it also writes what the bridge has set to another value since
-// the first mode, the charging side that `holddischarge` gives back included,
-// whatever the unit reports ([Coordinator.unitHas]).
+// a change of mode it also writes what the bridge still owes the unit, the
+// charging side that `holddischarge` gives back included, whatever the unit
+// reports ([Coordinator.unitHas]).
 // `normal` writes back the properties the bridge has written, whatever the unit
 // reports ([evccUnit.sent]), and forgets them once that is confirmed.
 func (c *Coordinator) applyBatteryMode(ctx context.Context, dev source.Device, mode evcc.Mode) error {

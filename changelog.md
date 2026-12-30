@@ -61,8 +61,9 @@
   `normal` is unchanged. Not verified on a real unit
   ([docs/evcc.md](docs/evcc.md#battery-modes)).
 - **A change from one battery mode to another does not rely on an older report**:
-  a setting the bridge had written with another value is written again, whatever
-  the unit last reported. A report from before the first mode could make the
+  a setting the bridge has written and not given back is written again, whatever
+  the unit last reported, unless the mode before is confirmed and had set it to
+  the same value. A report from before the first mode could make the
   bridge leave it out and still show the new mode.
 - **A battery mode waits for the settings it overwrites**: it is refused with a
   warning until the unit has reported them, because `normal` could not restore

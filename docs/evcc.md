@@ -73,9 +73,10 @@ evcc's own template states.
 `holddischarge`, `charge` and `discharge` write only what differs: a mode evcc
 re-sends unchanged costs no write once it is confirmed, and a unit that drifted
 (a change in the Zendure app) is put back on the next re-send. The exception is a
-change from one of them to another: a setting the bridge had written with another
-value is written whatever the unit reports, because the report may be older. That
-includes the `acMode` and `inputLimit` which `holddischarge` puts back. `normal` writes
+change of mode: a setting the bridge has written and not given back is written
+whatever the unit reports, because the report may be older, unless the mode
+before is confirmed and had set it to the same value. That includes the `acMode`
+and `inputLimit` which `holddischarge` puts back. `normal` writes
 back the properties the bridge has written, whatever the unit reports; in cloud
 mode without those the unit has already reported at their earlier value.
 
