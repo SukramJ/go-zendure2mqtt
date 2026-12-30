@@ -103,7 +103,8 @@ What confirms a write:
   than `normal` whose answer was lost, a later report that shows its settings
   does too. A report the bridge asked for before its last write to the unit was
   answered, or given up on, does not count for the settings in the table above:
-  it may be from before that write. Its other values are published as usual.
+  it may be from before that write. All its values are
+  published as usual, only the battery mode does not use these settings from it.
 - **Cloud mode:** only the unit's reports, because the cloud gives no answer to
   a write. A change that writes something therefore shows `unknown` first, and a mode
   evcc repeats meanwhile is written again. `normal` is done when each setting

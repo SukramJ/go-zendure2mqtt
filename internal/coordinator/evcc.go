@@ -51,7 +51,7 @@ type evccPlane struct {
 	now   func() time.Time
 
 	// written is when the last write to a unit was over, by serial: answered, or
-	// given up on, until when it may have arrived. In memory only, no request is
+	// given up on: the bridge waits no longer for it. In memory only, no request is
 	// older than the process. It has a lock of its own, because a mode writes
 	// under mu.
 	writtenMu sync.Mutex
