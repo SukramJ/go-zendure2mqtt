@@ -122,6 +122,22 @@ const (
 	propSmartMode   = "smartMode"       // 1: not persisted to flash
 )
 
+// properties are every raw property the profile reads.
+var properties = []string{
+	propPackInput, propOutputPack, propLevel, propSolarInput, propChargeLimit, propInverseMax,
+	propMinSoC, propSocSet, propACMode, propInputLimit, propOutputLimit, propSmartMode,
+}
+
+// Merge copies the properties the profile reads from a report into props and
+// leaves the others out.
+func Merge(props, report map[string]any) {
+	for _, k := range properties {
+		if v, ok := report[k]; ok {
+			props[k] = v
+		}
+	}
+}
+
 // Value is one derived profile value.
 type Value struct {
 	Item

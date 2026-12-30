@@ -107,6 +107,9 @@ type Coordinator struct {
 	// [migrateWindow]. Only tests set it.
 	migrateWindow time.Duration
 
+	// limiter bounds what a unit's reports may add to the topic tree.
+	limiter process.Limiter
+
 	unmappedMu   sync.Mutex
 	unmappedSeen map[string]struct{} // see warnUnmapped
 
@@ -635,7 +638,17 @@ func (c *Coordinator) onReading(ctx context.Context, r source.Reading) {
 
 // publish resolves a report (catalogued points + virtual switches) and emits
 // each point's state plus, on first sight, the HA discovery configs.
+//
+// The report is brought within the limits of [process.Limiter] first, and only
+// that one is kept: everything the coordinator derives from a report later —
+// the documents on a reconnect, a device profile — is within them too.
 func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *model.Report) {
+	report, reached := c.limiter.Limit(dev.SN, report, c.deps.Catalog)
+	for _, e := range reached {
+		c.logger.Warn("coordinator.report_limit",
+			slog.String("sn", dev.SN), slog.String("what", e.What), slog.Int("limit", e.Limit),
+			slog.String("hint", "the unit reports more than the bridge publishes; the rest is left out until the next restart"))
+	}
 	resolved := process.Resolve(report, c.deps.Catalog)
 	points := slices.Concat(resolved, c.switchPoints(report))
 

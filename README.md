@@ -169,7 +169,9 @@ configured.
 | — | `zendure/maintenance/set/loglevel`, `…/set/restart`, `…/stats` |
 
 `<group>` is `now`, `config`, `static` or `misc` (properties the catalog does
-not map yet, published without a Home Assistant entity).
+not map yet, published without a Home Assistant entity). Per unit at most 256
+such properties and 16 battery packs are published; the log names a limit that
+was reached (`coordinator.report_limit`).
 
 **Status** items are retained, QoS 0, and always a status object:
 

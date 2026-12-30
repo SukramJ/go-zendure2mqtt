@@ -137,9 +137,8 @@ func sanitizeSegment(s string) string {
 
 // validPackSN reports whether a device-supplied battery pack serial is
 // plausible: non-empty, within a sane length, and limited to characters that
-// are safe in an MQTT topic level and an HA unique_id. Rejecting outliers
-// bounds the otherwise-unbounded set of pack sub-devices a rogue device could
-// mint (each new serial permanently grows discovery state and retained topics).
+// are safe in an MQTT topic level and an HA unique_id. It says nothing about
+// how many serials there are; [Limiter] bounds that.
 func validPackSN(sn string) bool {
 	if sn == "" || len(sn) > maxPackSNLen {
 		return false

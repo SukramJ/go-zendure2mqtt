@@ -11,6 +11,13 @@
 - **The local connection stays with the configured address**: an HTTP redirect
   in a unit's answer is no longer followed, neither for a poll nor for a write,
   nor by `zendure2mqtt-util`. It counts as a failed request with its status.
+- **A unit's reports add a bounded number of topics**: per unit at most 256
+  properties and, over all its battery packs, 64 pack properties without an
+  entry in `zendure.yaml`, and 16 packs; names up to 128 bytes, values up to
+  4096. The first names count until the next restart, catalogued properties are
+  always published. The log says once per unit which limit was reached
+  (`coordinator.report_limit`). Before, every new name stayed in memory and as a
+  retained topic.
 
 # Version 1.2.0 (2026-12-30)
 

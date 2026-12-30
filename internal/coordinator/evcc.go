@@ -42,7 +42,7 @@ type evccPlane struct {
 
 // evccUnit is one unit's profile state.
 type evccUnit struct {
-	// props merges every report's raw properties, so a cloud report that
+	// props merges the profile's properties of every report, so a cloud report that
 	// carries only the changed ones still leaves the full picture.
 	props map[string]any
 	// mode is the battery mode last applied, `normal` until a command says
@@ -76,7 +76,7 @@ func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report
 	p.mu.Lock()
 	u := p.unit(dev.SN)
 	if report != nil {
-		maps.Copy(u.props, report.Properties)
+		evcc.Merge(u.props, report.Properties)
 	}
 	values := evcc.Derive(u.props)
 	mode := u.mode
