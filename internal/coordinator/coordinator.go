@@ -1029,7 +1029,7 @@ func (c *Coordinator) applySet(ctx context.Context, sn, leaf string, v publisher
 	wctx, cancel := context.WithTimeout(ctx, setTimeout)
 	defer cancel()
 	defer context.AfterFunc(c.runCtx, cancel)() //nolint:contextcheck // cancels the write on shutdown; it derives no context
-	if err := c.deps.Backend.Write(wctx, dev, props); err != nil {
+	if err := c.write(wctx, dev, props); err != nil {
 		return &setError{event: "coordinator.write_failed", err: err, attrs: []slog.Attr{slog.String("sn", sn), slog.String("err", err.Error())}}
 	}
 	c.logger.Info("coordinator.write", slog.String("sn", sn), slog.String("topic", origin))

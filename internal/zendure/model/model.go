@@ -13,6 +13,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // Report is one telemetry snapshot of a Zendure device. Properties and
@@ -27,6 +28,11 @@ type Report struct {
 	Product    string           `json:"product"`
 	Properties map[string]any   `json:"properties"`
 	PackData   []map[string]any `json:"packData"`
+
+	// Requested is when the bridge asked for the report, by its own clock: what
+	// it says may be from any time after that. Zero when nobody asked, as in the
+	// cloud, where the unit sends on its own.
+	Requested time.Time `json:"-"`
 }
 
 // ParseReport decodes a /properties/report payload (local HTTP body or

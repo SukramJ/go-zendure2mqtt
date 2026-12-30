@@ -48,6 +48,7 @@ func FetchReport(ctx context.Context, hc *http.Client, host string) (*model.Repo
 	if err != nil {
 		return nil, fmt.Errorf("local: build request: %w", err)
 	}
+	requested := time.Now()
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("local: GET %s: %w", url, err)
@@ -67,6 +68,7 @@ func FetchReport(ctx context.Context, hc *http.Client, host string) (*model.Repo
 	if err != nil {
 		return nil, badResponse{err}
 	}
+	rep.Requested = requested
 	return rep, nil
 }
 

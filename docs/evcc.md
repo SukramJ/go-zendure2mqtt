@@ -101,7 +101,9 @@ What confirms a write:
 
 - **Local mode:** the unit's answer to it (HTTP status 200). For a mode other
   than `normal` whose answer was lost, a later report that shows its settings
-  does too.
+  does too. A report the bridge asked for before its last write to the unit was
+  answered, or given up on, does not count for the settings in the table above:
+  it may be from before that write. Its other values are published as usual.
 - **Cloud mode:** only the unit's reports, because the cloud gives no answer to
   a write. A change that writes something therefore shows `unknown` first, and a mode
   evcc repeats meanwhile is written again. `normal` is done when each setting

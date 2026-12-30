@@ -49,6 +49,13 @@ type evccPlane struct {
 	mu    sync.Mutex
 	units map[string]*evccUnit
 	now   func() time.Time
+
+	// written is when the last write to a unit was over, by serial: answered, or
+	// given up on, until when it may have arrived. In memory only, no request is
+	// older than the process. It has a lock of its own, because a mode writes
+	// under mu.
+	writtenMu sync.Mutex
+	written   map[string]time.Time
 }
 
 // evccUnit is one unit's profile state.
@@ -56,9 +63,9 @@ type evccUnit struct {
 	// props merges the profile's properties of every report, so a cloud
 	// report that carries only the changed ones still leaves the full picture.
 	// A property whose last write is not confirmed is missing until a report
-	// has it. A report the unit sent before the write arrived cannot be told
-	// apart: the code knows neither whose clock its timestamp is nor what its
-	// message id refers to.
+	// has it. [Coordinator.inOrder] keeps out what a report may have from before
+	// a write. One the unit sent on its own cannot be told apart: the code knows
+	// neither whose clock its timestamp is nor what its message id refers to.
 	props map[string]any
 	// wanted is the battery mode last accepted, applied the same once the
 	// unit has confirmed it and "" before.
@@ -89,7 +96,39 @@ type evccUnit struct {
 }
 
 func newEVCCPlane() *evccPlane {
-	return &evccPlane{units: map[string]*evccUnit{}, now: time.Now}
+	return &evccPlane{units: map[string]*evccUnit{}, now: time.Now, written: map[string]time.Time{}}
+}
+
+// write is every write to a unit, from a battery mode or a `set`. It keeps the
+// time for [Coordinator.inOrder].
+func (c *Coordinator) write(ctx context.Context, dev source.Device, props map[string]any) error {
+	err := c.deps.Backend.Write(ctx, dev, props)
+	if p := c.evcc; p != nil {
+		p.writtenMu.Lock()
+		p.written[dev.SN] = p.now()
+		p.writtenMu.Unlock()
+	}
+	return err
+}
+
+// inOrder is report, without the settings a battery mode writes when the bridge
+// asked for it before the last write to the unit was over: they may be from
+// before that write. Polls and the read after a write run side by side, so such
+// a report can even come after a newer one. One nobody asked for stays as it is.
+func (c *Coordinator) inOrder(sn string, report *model.Report) *model.Report {
+	if report == nil || report.Requested.IsZero() {
+		return report
+	}
+	p := c.evcc
+	p.writtenMu.Lock()
+	written, ok := p.written[sn]
+	p.writtenMu.Unlock()
+	if !ok || report.Requested.After(written) {
+		return report
+	}
+	out := *report
+	out.Properties = evcc.WithoutControlled(report.Properties)
+	return &out
 }
 
 // evccUnit returns sn's state, read from its file the first time. Callers
@@ -281,6 +320,7 @@ func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report
 		p.mu.Unlock()
 		return
 	}
+	report = c.inOrder(dev.SN, report)
 	if report != nil {
 		evcc.Merge(u.props, report.Properties)
 	}
@@ -534,7 +574,7 @@ func (c *Coordinator) writeMode(ctx context.Context, dev source.Device, u *evccU
 	c.persistEVCC(dev.SN, u)
 	wctx, cancel := context.WithTimeout(ctx, setTimeout)
 	defer cancel()
-	if err := c.deps.Backend.Write(wctx, dev, props); err != nil {
+	if err := c.write(wctx, dev, props); err != nil {
 		return props, err
 	}
 	if c.deps.Backend.WritesConfirmed() {
