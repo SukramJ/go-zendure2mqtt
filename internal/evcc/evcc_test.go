@@ -106,6 +106,35 @@ func TestTargets(t *testing.T) {
 	}
 }
 
+// holddischarge gives back the charging side the bridge has written, and nothing
+// else; without the earlier value it is refused.
+func TestGiveBack(t *testing.T) {
+	t.Parallel()
+	saved := map[string]any{"acMode": 1, "inputLimit": 600, "outputLimit": 800, "smartMode": 0}
+	for _, tc := range []struct {
+		sent []string
+		want map[string]any
+	}{
+		{nil, map[string]any{}},
+		{[]string{"outputLimit", "smartMode"}, map[string]any{}},
+		{[]string{"inputLimit"}, map[string]any{"inputLimit": 600}},
+		{[]string{"acMode", "inputLimit", "outputLimit"}, map[string]any{"acMode": 1, "inputLimit": 600}},
+	} {
+		sent := map[string]bool{}
+		for _, k := range tc.sent {
+			sent[k] = true
+		}
+		got := map[string]any{}
+		if err := evcc.GiveBack(got, saved, sent); err != nil || !maps.Equal(got, tc.want) {
+			t.Errorf("sent %v: %v, %v; want %v", tc.sent, got, err, tc.want)
+		}
+	}
+	err := evcc.GiveBack(map[string]any{}, map[string]any{"acMode": 1}, map[string]bool{"acMode": true, "inputLimit": true})
+	if !errors.Is(err, evcc.ErrNotReported) {
+		t.Errorf("without the earlier inputLimit: err = %v, want ErrNotReported", err)
+	}
+}
+
 // The limits are evcc's units: deci-percent becomes percent.
 func TestDeriveLimits(t *testing.T) {
 	t.Parallel()

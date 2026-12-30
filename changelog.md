@@ -52,6 +52,19 @@
   has to expect it.
 - **`normal` leaves settings alone that the bridge did not write**, such as a
   charge limit changed during `holddischarge`.
+- **`holddischarge` right after `charge` ends the forced charging**: the bridge
+  puts `acMode` and `inputLimit` back to what they were before it first wrote
+  them. It used to leave them, so the settings to charge from the grid stayed
+  until `normal`. After `discharge` it puts them back in the same
+  way, so charging from surplus works as you had set it. In cloud mode the hold
+  counts once the unit reports these settings too. `holddischarge` right from
+  `normal` is unchanged. Not verified on a real unit
+  ([docs/evcc.md](docs/evcc.md#battery-modes)).
+- **A change from one battery mode to another does not rely on an older report**:
+  a setting the bridge has written and not given back is written again, whatever
+  the unit last reported, unless the mode before is confirmed and had set it to
+  the same value. A report from before the first mode could make the
+  bridge leave it out and still show the new mode.
 - **A battery mode waits for the settings it overwrites**: it is refused with a
   warning until the unit has reported them, because `normal` could not restore
   them.

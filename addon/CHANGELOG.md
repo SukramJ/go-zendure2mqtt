@@ -5,6 +5,13 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## Unreleased
+
+evcc: `holddischarge` right after `charge` ends the forced charging: the bridge
+puts the unit's AC mode and charge limit back to what they were before it first
+wrote them, after `discharge` too. It used to leave them until `normal`. Not
+verified on a real unit. No option changed.
+
 ## 1.2.0
 
 New options `web_user` and `web_password`. Without them the web UI is served

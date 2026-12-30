@@ -273,7 +273,8 @@ var ErrNotReported = errors.New("evcc: the unit has not reported yet what normal
 // `charge` writes when the unit does not report chargeMaxLimit.
 //
 //   - holddischarge: outputLimit 0 — the battery no longer discharges,
-//     charging from surplus stays as it was.
+//     charging from surplus stays as the unit has it set. After a mode that
+//     wrote the charging side, [GiveBack] adds the unit's own settings of it.
 //   - charge: acMode 1 (input) at the unit's chargeMaxLimit, outputLimit 0.
 //   - discharge: acMode 2 (output) at the unit's inverseMaxPower,
 //     inputLimit 0 — feeds the battery into the house and grid, as evcc's own
@@ -301,6 +302,34 @@ func Target(m Mode, props map[string]any, chargeW int) (map[string]any, error) {
 	case ModeNormal, StatusUnknown:
 	}
 	return nil, nil
+}
+
+// chargingSide are the properties that say whether and with how much power the
+// unit charges. holddischarge leaves them to the unit.
+var chargingSide = []string{propACMode, propInputLimit}
+
+// ChargingSide reports whether the raw property name belongs to the charging
+// side.
+func ChargingSide(name string) bool { return slices.Contains(chargingSide, name) }
+
+// GiveBack adds to target, that of holddischarge, the charging side as it was
+// before the bridge wrote it: the values in saved of the properties in sent.
+// Without it the unit would keep the charging side of the mode before. A
+// property the bridge has not written is left out, its value is the unit's own.
+// For one that was written and has no value in saved it returns
+// [ErrNotReported]: nobody knows what to give back.
+func GiveBack(target, saved map[string]any, sent map[string]bool) error {
+	for _, k := range chargingSide {
+		if !sent[k] {
+			continue
+		}
+		v, ok := saved[k]
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrNotReported, k)
+		}
+		target[k] = v
+	}
+	return nil
 }
 
 // Snapshot returns the controlled properties as props reports them. A property
