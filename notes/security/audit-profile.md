@@ -40,6 +40,7 @@ interface or over Zendure's cloud broker.
 | Answers of the local HTTP interface | on (`CONNECTION: local`) | none by protocol; JSON decoding | `internal/zendure/local/` |
 | mDNS answers | with the browser of the page or the command line | parsing | `internal/discovery/mdns.go` |
 | Cloud login answer and cloud messages | off (`CONNECTION: cloud`) | JSON decoding | `internal/zendure/cloud/` |
+| Stored battery mode `evcc-batterymode-<sn>.json` in `ZENDURE_DATA_DIR` | read at start | readable by the bridge's user only; values checked against the catalogue | `internal/evccstore/store.go`, `internal/coordinator/evcc.go` |
 | Web page and its API, reports included | standalone off and bound to loopback; add-on on, Ingress only until a password is set | go-bridgeui: Basic auth, Host, peer and same-origin checks | `internal/web/web.go` |
 | Configuration file, environment, add-on options | on | validation | `internal/config/`, `script/run.sh` |
 | Installer, run as root through a pipe | on demand | checksum of the release | `script/install.sh` |
