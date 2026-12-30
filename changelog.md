@@ -8,6 +8,9 @@
   and an unknown code (`ac_mode` 7) used to be sent to the unit; they are now
   refused with a warning, like any other value that is not valid. The same
   holds for the web UI.
+- **The local connection stays with the configured address**: an HTTP redirect
+  in a unit's answer is no longer followed, neither for a poll nor for a write,
+  nor by `zendure2mqtt-util`. It counts as a failed request with its status.
 
 # Version 1.2.0 (2026-12-30)
 

@@ -74,7 +74,7 @@ func New(cfgs []DeviceConfig, interval time.Duration, logger *slog.Logger) *Back
 	}
 	b := &Backend{
 		interval:  interval,
-		http:      &http.Client{Timeout: DefaultHTTPTimeout},
+		http:      NewHTTPClient(),
 		logger:    logger,
 		bySN:      make(map[string]source.Device, len(cfgs)),
 		reachable: make(map[string]bool, len(cfgs)),

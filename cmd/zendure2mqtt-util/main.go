@@ -108,7 +108,7 @@ func cmdReport(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	rep, err := local.FetchReport(ctx, &http.Client{Timeout: local.DefaultHTTPTimeout}, *host)
+	rep, err := local.FetchReport(ctx, local.NewHTTPClient(), *host)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func cmdResolve(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	rep, err := local.FetchReport(ctx, &http.Client{Timeout: local.DefaultHTTPTimeout}, *host)
+	rep, err := local.FetchReport(ctx, local.NewHTTPClient(), *host)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func cmdSet(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := local.WriteProperties(ctx, &http.Client{Timeout: local.DefaultHTTPTimeout}, *host, *sn, map[string]any{*prop: v}); err != nil {
+	if err := local.WriteProperties(ctx, local.NewHTTPClient(), *host, *sn, map[string]any{*prop: v}); err != nil {
 		return err
 	}
 	fmt.Printf("wrote %s=%v to %s\n", *prop, v, *sn)
