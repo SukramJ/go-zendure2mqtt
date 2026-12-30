@@ -357,7 +357,7 @@ func buildBackend(cfg *config.Config, logger *slog.Logger, redactor *diagreport.
 				slog.String("hint", "set CLOUD_APP_TOKEN (from the Zendure app); the bridge stays idle until then"))
 		}
 		b := cloud.New(cfg.CloudAppToken, cfg.CloudTLSVerify, logger)
-		b.OnSecret(redactor.AddSecret)
+		b.OnSecret(redactor.AddRotatingSecret)
 		return b
 	}
 	devices := make([]local.DeviceConfig, 0, len(cfg.LocalDevices))
