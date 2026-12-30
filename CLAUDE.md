@@ -218,7 +218,7 @@ doubling.
 
 **Core idea:** local and cloud share one property model; they differ only in transport.
 A transport-neutral `source.Backend` (`Source` with `Run`/`Read` + `Controller` with
-`Write`) has two impls: `local` (HTTP poll/write) and `cloud` (TLS MQTT pub/sub). Everything
+`Write`/`WritesConfirmed`, false where a write has no answer) has two impls: `local` (HTTP poll/write) and `cloud` (TLS MQTT pub/sub). Everything
 downstream — catalog, process, coordinator, hass, state/web — is transport-neutral.
 
 ### Runtime wiring (`cmd/zendure2mqtt/main.go`, `run()`)

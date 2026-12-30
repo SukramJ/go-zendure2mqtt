@@ -392,8 +392,13 @@ func deviceAndSub(topic string) (deviceID, sub string) {
 	return parts[1], parts[2]
 }
 
+// WritesConfirmed implements [source.Controller]: a write is published with
+// QoS 0, which nobody acknowledges.
+func (b *Backend) WritesConfirmed() bool { return false }
+
 // Write implements [source.Controller]: publishes a control message to the
-// device's cloud write topic.
+// device's cloud write topic. No error means that it was sent, not that the
+// device has it, see [Backend.WritesConfirmed].
 func (b *Backend) Write(ctx context.Context, dev source.Device, props map[string]any) error {
 	b.mu.RLock()
 	client := b.client

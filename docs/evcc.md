@@ -31,7 +31,7 @@ every status value with `jq: .val`.
 | `battery/maxsoc` | % | `socSet` (charge limit) |
 | `battery/maxchargepower` | W | `chargeMaxLimit` |
 | `battery/maxdischargepower` | W | `inverseMaxPower` |
-| `battery/batterymode` | — | `normal` · `holddischarge` · `charge` · `discharge`, the mode the unit has confirmed; `unknown` while the bridge cannot tell (below) |
+| `battery/batterymode` | — | `normal` · `holddischarge` · `charge` · `discharge`, the mode the unit has confirmed (below); `unknown` while the bridge cannot tell (below) |
 | `pv/power` | W | `solarInputPower`, only on units that report solar inputs |
 
 The four limits are the ones evcc's own `zendure-solarflow-battery` template
@@ -61,9 +61,11 @@ it). Beyond the house's own consumption the unit only feeds into the grid
 with **Energy Export** enabled in the Zendure app — the same requirement
 evcc's own template states.
 
-Only what differs is written: a mode evcc re-sends unchanged costs no write,
-and a unit that drifted (a change in the Zendure app) is put back on the next
-re-send.
+`holddischarge`, `charge` and `discharge` write only what differs: a mode evcc
+re-sends unchanged costs no write once it is confirmed, and a unit that drifted
+(a change in the Zendure app) is put back on the next re-send. `normal` writes
+back the properties the bridge has written, whatever the unit reports; in cloud
+mode without those the unit has already reported at their earlier value.
 
 A mode is refused with a warning while the unit has not reported the settings
 it would overwrite: `normal` could not restore them.
@@ -75,11 +77,32 @@ directory: `evcc-batterymode-<sn>.json` in `$ZENDURE_DATA_DIR` (the add-on:
 `~/.local/state/zendure2mqtt`; the service of the Linux installer uses
 `/var/lib/go-zendure2mqtt/zendure2mqtt`. So `normal` finds the way back after a
 restart and after a write whose answer was lost. Such a write may have reached
-the unit: `batterymode` is `unknown` until a report shows the mode, or until
-evcc's next command has an answer. A `normal` that fails is repeated until the
-unit confirms it, at most about a minute apart, whatever
-`EVCC_BATTERYMODE_TIMEOUT` says. In cloud mode a write has no answer of its
-own: there it counts as confirmed once it is handed to the cloud session.
+the unit: `batterymode` is `unknown` until it is confirmed. A `normal` is
+repeated until the unit confirms it, at most about a minute apart, whatever
+`EVCC_BATTERYMODE_TIMEOUT` says.
+
+What confirms a write:
+
+- **Local mode:** the unit's answer to it (HTTP status 200). For a mode other
+  than `normal` whose answer was lost, a later report that shows its settings
+  does too.
+- **Cloud mode:** only the unit's reports, because the cloud gives no answer to
+  a write. Every change of the mode therefore shows `unknown` first, and a mode
+  evcc repeats meanwhile is written again. `normal` is done when each setting
+  the mode had written was reported at its earlier value.
+
+Two limits of cloud mode: the bridge cannot tell whether the unit sent a report
+before or after a write arrived, so a late one with the same values can confirm
+too early. And whether a unit reports a setting again that it already had is not
+known here. If it does not, `batterymode` stays `unknown` and the write is
+repeated until the unit reports the setting. If you need the certainty, use
+local mode.
+
+**After a long downtime** the bridge goes on from the file: if it says that a
+mode was active, `normal` or the timeout writes the earlier settings back, also
+over a correction you made by hand while the bridge was off. Check the unit's AC
+mode and limits afterwards, or delete the file before the start if you have
+already restored them.
 
 **Settings the bridge did not write stay.** If you change the charge limit
 during `holddischarge`, which does not touch it, `normal` leaves your value. A
@@ -89,7 +112,7 @@ changed it meanwhile.
 **Without a data directory**, or when the file cannot be written (the log says
 `coordinator.evcc_state_in_memory` or `coordinator.evcc_state_not_saved`), all
 of this lives in memory, and the bridge writes the unit's own settings back when
-it stops. After a crash or a power cut it does not know them. A container needs
+it stops; in cloud mode it cannot wait for the report that shows them. After a crash or a power cut it does not know them. A container needs
 a volume and `ZENDURE_DATA_DIR`, or the file is lost with the container.
 
 If there is no file and the unit already runs on settings one of the modes

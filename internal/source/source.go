@@ -65,6 +65,11 @@ type Source interface {
 // Controller writes properties back to a device.
 type Controller interface {
 	Write(ctx context.Context, dev Device, props map[string]any) error
+	// WritesConfirmed reports what a [Controller.Write] without an error means:
+	// true when the device has answered that it took the properties, false when
+	// they were only sent and may be lost. Then nothing but a later reading
+	// shows that they arrived.
+	WritesConfirmed() bool
 }
 
 // Backend is the combined role a transport implementation provides.

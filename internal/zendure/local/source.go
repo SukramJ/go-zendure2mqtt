@@ -187,6 +187,10 @@ func (b *Backend) pollOnce(ctx context.Context, dev source.Device, onReading sou
 	onReading(source.Reading{Device: dev, Report: report})
 }
 
+// WritesConfirmed implements [source.Controller]: a write succeeds with the
+// device's own answer, HTTP status 200.
+func (b *Backend) WritesConfirmed() bool { return true }
+
 // Write implements [source.Controller].
 func (b *Backend) Write(ctx context.Context, dev source.Device, props map[string]any) error {
 	return WriteProperties(ctx, b.http, dev.Address, dev.SN, props)
