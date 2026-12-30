@@ -5,7 +5,7 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
-## Unreleased
+## 1.2.0
 
 New options `web_user` and `web_password`. Without them the web UI is served
 through Ingress only, also when you assign a host port in the Network section;
