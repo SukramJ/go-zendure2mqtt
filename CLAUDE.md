@@ -295,6 +295,14 @@ derived from the report (`acMode==1 && inputLimit>0`, etc.). Limits via
 `CHARGE_ACTIVE_VALUE`/`DISCHARGE_ACTIVE_VALUE`. They flow through the normal publish +
 discovery path as synthetic points; only the `/set` write is special-cased in the coordinator.
 
+### evcc battery modes (`internal/evcc`, `internal/evccstore`, `internal/coordinator/evcc.go`)
+`internal/evcc` is pure (values, targets, diff); the coordinator owes a unit its own settings from
+before the first write until the unit has confirmed the write that restores them. A failed write
+counts as "may have arrived" and `batterymode` is `unknown`. `evccstore` has one JSON file per
+unit in `diag.DataDir` (mode 0600, atomic), written **before** the unit; without a file `stopEVCC`
+restores on shutdown. go-mtec2mqtt keeps the same file with one register value as `restore`.
+`docs/evcc.md` is the contract.
+
 ### Web UI + state (`internal/web`, `internal/state`)
 Optional dashboard (`WEB_ENABLE`): the shared `github.com/SukramJ/go-bridgeui` module (server,
 API, hardening, vanilla SPA — the same in the other go-*2mqtt bridges). `internal/web` is

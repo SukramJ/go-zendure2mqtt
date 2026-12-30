@@ -352,6 +352,8 @@ The newest 20 reports per kind are kept in `$ZENDURE_DATA_DIR/diagreports`
 `$XDG_STATE_HOME/zendure2mqtt/diagreports` or
 `~/.local/state/zendure2mqtt/diagreports`; without a writable directory they
 stay in memory. In a container, mount a volume and set `ZENDURE_DATA_DIR`.
+With `EVCC_ENABLE` the same data directory keeps the evcc battery mode over a
+restart ([docs/evcc.md](docs/evcc.md#battery-modes)).
 
 | Code | Who acts | Meaning |
 | --- | --- | --- |

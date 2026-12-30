@@ -25,13 +25,27 @@ type writeRecorder struct {
 	goldenBackend
 	mu     sync.Mutex
 	writes []map[string]any
+	// fail is what a write returns after it was recorded: with an error, the
+	// write arrived and its answer did not.
+	fail error
+	// onWrite, when set, runs before a write is recorded.
+	onWrite func()
 }
 
 func (w *writeRecorder) Write(_ context.Context, _ source.Device, props map[string]any) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.onWrite != nil {
+		w.onWrite()
+	}
 	w.writes = append(w.writes, maps.Clone(props))
-	return nil
+	return w.fail
+}
+
+func (w *writeRecorder) setFail(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fail = err
 }
 
 func (w *writeRecorder) take() []map[string]any {

@@ -34,8 +34,8 @@ SERVICE_USER="${SERVICE_USER:-zendure}"
 SERVICE_GROUP="${SERVICE_GROUP:-zendure}"
 SERVICE_NAME="${SERVICE_NAME:-go-zendure2mqtt}"
 SYSTEMD_UNIT="/etc/systemd/system/${SERVICE_NAME}.service"
-# What the daemon writes: the diagnostic reports. systemd creates this
-# directory for the service user.
+# What the daemon writes: the diagnostic reports and the evcc battery mode.
+# systemd creates this directory for the service user.
 STATE_DIR="/var/lib/${SERVICE_NAME}"
 
 VERSION="${1:-}"

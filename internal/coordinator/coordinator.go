@@ -33,6 +33,7 @@ import (
 
 	"github.com/SukramJ/go-zendure2mqtt/internal/catalog"
 	"github.com/SukramJ/go-zendure2mqtt/internal/config"
+	"github.com/SukramJ/go-zendure2mqtt/internal/evccstore"
 	"github.com/SukramJ/go-zendure2mqtt/internal/harender"
 	"github.com/SukramJ/go-zendure2mqtt/internal/hass"
 	"github.com/SukramJ/go-zendure2mqtt/internal/process"
@@ -51,6 +52,10 @@ type Deps struct {
 	HASS    *hass.Discovery // nil when HA discovery is disabled
 	State   *state.Store    // nil when the diagnostic web UI is disabled
 	Logger  *slog.Logger
+
+	// EVCCStore keeps the evcc battery modes over a restart. nil keeps them in
+	// memory only, and the units are restored when the coordinator stops.
+	EVCCStore *evccstore.Store
 
 	// Reports receives the command reports; nil records none.
 	Reports *diagreport.Store
@@ -121,8 +126,8 @@ type Coordinator struct {
 	last   map[string]lastReport
 	reach  map[string]bool
 
-	// evcc is the shared evcc profile's battery-mode state, nil while
-	// EVCC_ENABLE is off — see evcc.go.
+	// evcc is the shared evcc profile's battery-mode state, see evcc.go. nil
+	// with EVCC_ENABLE off and no EVCCStore.
 	evcc *evccPlane
 
 	diag diagState
@@ -198,10 +203,21 @@ func New(deps Deps) *Coordinator {
 		panic("coordinator: register the set route: " + err.Error())
 	}
 	if deps.Cfg.EVCCEnable {
-		c.evcc = newEVCCPlane()
 		// One level deeper than the set route, so the two never overlap.
 		if err := c.commands.HandleSet(c.topics.EVCCCommandFilter(), c.handleEVCCSet); err != nil {
 			panic("coordinator: register the evcc route: " + err.Error())
+		}
+		if deps.EVCCStore == nil {
+			logger.Warn("coordinator.evcc_state_in_memory",
+				slog.String("hint", "no data directory (ZENDURE_DATA_DIR): a battery mode other than normal ends when the bridge stops, and a crash leaves the unit in it"))
+		}
+	}
+	// With EVCC_ENABLE off a file may still say that a unit is in a mode of
+	// the time before; the plane then only returns it to normal.
+	if deps.Cfg.EVCCEnable || deps.EVCCStore != nil {
+		c.evcc = newEVCCPlane()
+		for sn := range bySN {
+			c.evccUnit(sn) // a mode held over the restart, before the first report
 		}
 	}
 	if o, ok := deps.Backend.(source.Observable); ok {
@@ -401,14 +417,22 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	// the bridge's own status topic now, every known device's tree now, and
 	// a device first learned from a cloud report when it reports.
 	go c.migrateBridge(ctx)
-	if c.evcc != nil && c.deps.Cfg.EVCCBatteryModeTimeout > 0 {
+	if c.evcc != nil {
 		go c.runEVCCFallback(ctx, c.deps.Cfg.EVCCBatteryModeTimeoutDuration())
 	}
 	for _, dev := range c.deps.Backend.Devices() {
 		c.migrateDevice(ctx, dev.SN)
 	}
 
-	return c.deps.Backend.Run(ctx, func(r source.Reading) {
+	// The backend outlives ctx by what stopEVCC needs: the cloud backend writes
+	// through the session it closes when it stops.
+	bctx, stopBackend := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopBackend()
+	defer context.AfterFunc(ctx, func() {
+		defer stopBackend()
+		c.stopEVCC(bctx)
+	})()
+	return c.deps.Backend.Run(bctx, func(r source.Reading) {
 		c.onReading(ctx, r)
 	})
 }
@@ -684,8 +708,13 @@ func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *mo
 			written++
 		}
 	}
-	if c.evcc != nil {
+	switch {
+	case c.deps.Cfg.EVCCEnable:
 		c.publishEVCC(ctx, dev, report)
+	case c.evcc != nil:
+		c.evcc.mu.Lock()
+		c.evccUnit(dev.SN) // a unit learned from the cloud reads its file here
+		c.evcc.mu.Unlock()
 	}
 	// written is reported beside points because the gap between them is the
 	// measurable effect of the dedup gate: this bridge polls every 15s and

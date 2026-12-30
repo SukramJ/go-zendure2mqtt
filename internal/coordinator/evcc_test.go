@@ -14,6 +14,7 @@ import (
 
 	"sukramj.dev/go-hamqtt/publisher"
 
+	"github.com/SukramJ/go-zendure2mqtt/internal/evccstore"
 	"github.com/SukramJ/go-zendure2mqtt/internal/source"
 	"github.com/SukramJ/go-zendure2mqtt/internal/state"
 	"github.com/SukramJ/go-zendure2mqtt/internal/zendure/model"
@@ -25,11 +26,24 @@ type evccRig struct {
 	now time.Time
 }
 
+// newEVCCRig is a rig without a data directory.
 func newEVCCRig(t *testing.T) *evccRig {
 	t.Helper()
+	return newEVCCRigIn(t, "", 0)
+}
+
+// newEVCCRigIn is a rig that keeps its state in dir, "" for none. A second one
+// in the same dir is the bridge after a restart.
+func newEVCCRigIn(t *testing.T, dir string, timeout time.Duration) *evccRig {
+	t.Helper()
+	var store *evccstore.Store
+	if dir != "" {
+		store = evccstore.New(dir)
+	}
 	broker := newFakeBroker(nil)
 	cfg := testConfig(t, "en")
 	cfg.EVCCEnable = true
+	cfg.EVCCBatteryModeTimeout = int(timeout / time.Second)
 	backend := &writeRecorder{goldenBackend: goldenBackend{devices: []source.Device{goldenUnit()}}}
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -42,6 +56,7 @@ func newEVCCRig(t *testing.T) *evccRig {
 		Logger:     logger,
 		HARuntime:  rt,
 		StatePlane: newStatePlane(broker, cfg.MQTTTopic),
+		EVCCStore:  store,
 	})
 	c.runCtx = t.Context()
 	t.Cleanup(rt.Close)
@@ -173,7 +188,7 @@ func TestEVCCDischarge(t *testing.T) {
 	}
 }
 
-// After a restart there is nothing saved: normal writes nothing.
+// Without an earlier mode there is nothing saved: normal writes nothing.
 func TestEVCCNormalWithoutSavedStateWritesNothing(t *testing.T) {
 	r := newEVCCRig(t)
 	props := discharging()

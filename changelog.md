@@ -18,6 +18,31 @@
   always published. The log says once per unit which limit was reached
   (`coordinator.report_limit`). Before, every new name stayed in memory and as a
   retained topic.
+- **An evcc battery mode survives a restart**: the wanted mode, the settings
+  `normal` restores and the time of evcc's last command are kept in a file per
+  unit in the data directory (`evcc-batterymode-<sn>.json`). After a restart
+  `batterymode` shows the mode that is still active, `normal` restores the
+  unit's own settings, a repeated mode no longer replaces them, and
+  `EVCC_BATTERYMODE_TIMEOUT` runs on. If `EVCC_ENABLE` was switched off during a
+  mode, the next start returns the unit to its own settings. Without a data
+  directory the bridge restores them when it stops. **What to do:** in a
+  container, mount a volume and set `ZENDURE_DATA_DIR`; otherwise nothing. If
+  the update happens while a battery mode is active, the bridge refuses battery
+  modes with a warning until you set the unit's AC mode and limits once by hand
+  ([docs/evcc.md](docs/evcc.md#battery-modes)).
+- **A battery mode whose write had no answer is undone too**: the timeout and
+  `normal` restore the settings, `normal` also before the next report. If
+  `normal` itself has no answer, the bridge repeats it on its own, also with the
+  timeout off.
+- **`batterymode` can be `unknown`**: while a write had no answer, or while the
+  bridge starts without a stored state and finds a unit that looks like it is in
+  a mode. It used to say `normal` then. An automation that compares the value
+  has to expect it.
+- **`normal` leaves settings alone that the bridge did not write**, such as a
+  charge limit changed during `holddischarge`.
+- **A battery mode waits for the settings it overwrites**: it is refused with a
+  warning until the unit has reported them, because `normal` could not restore
+  them.
 
 # Version 1.2.0 (2026-12-30)
 

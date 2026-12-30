@@ -136,7 +136,7 @@ func (c *Coordinator) Items() []state.ItemInfo {
 			Key: sw.Topic, Group: "config", Name: sw.FriendlyName(lang), Component: "switch", Confirm: true,
 		})
 	}
-	if c.evcc != nil {
+	if c.deps.Cfg.EVCCEnable {
 		mode := evcc.Item{Role: evcc.RoleBattery, Key: evcc.KeyBatteryMode}
 		items = append(items, state.ItemInfo{
 			Key: evcc.Group + "/" + mode.String(), Group: evcc.Group, Name: mode.Name(lang), Component: "select",
@@ -180,7 +180,7 @@ func (c *Coordinator) Write(ctx context.Context, sn, key, value string) error {
 		err = fmt.Errorf("%w: %w", state.ErrInvalidValue, err)
 	} else if rest, ok := strings.CutPrefix(key, evcc.Group+"/"); ok {
 		role, k, _ := strings.Cut(rest, "/")
-		if c.evcc == nil {
+		if !c.deps.Cfg.EVCCEnable {
 			err = &setError{event: "coordinator.evcc_not_writable", kind: state.ErrNotWritable}
 		} else {
 			err = c.applyEVCCSet(ctx, sn, role, k, v)

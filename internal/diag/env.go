@@ -23,20 +23,30 @@ const Repository = "SukramJ/go-zendure2mqtt"
 // appName names the bridge in reports and in the state directory.
 const appName = "zendure2mqtt"
 
-// Dir is the directory the reports are kept in: <data>/diagreports, where
-// data is ZENDURE_DATA_DIR (the add-on sets /data), else the XDG state
-// directory. Empty when none can be found: the reports then stay in memory.
-func Dir(getenv func(string) string) string {
+// DataDir is the directory the bridge keeps its files in: ZENDURE_DATA_DIR
+// (the add-on sets /data), else its own directory in the XDG state directory.
+// Empty when none can be found.
+func DataDir(getenv func(string) string) string {
 	if d := getenv(config.EnvPrefix + "DATA_DIR"); d != "" {
-		return filepath.Join(d, "diagreports")
+		return d
 	}
 	if d := getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, appName, "diagreports")
+		return filepath.Join(d, appName)
 	}
 	if home := getenv("HOME"); home != "" {
-		return filepath.Join(home, ".local", "state", appName, "diagreports")
+		return filepath.Join(home, ".local", "state", appName)
 	}
 	return ""
+}
+
+// Dir is the directory the reports are kept in, diagreports in [DataDir].
+// Empty without one: the reports then stay in memory.
+func Dir(getenv func(string) string) string {
+	d := DataDir(getenv)
+	if d == "" {
+		return ""
+	}
+	return filepath.Join(d, "diagreports")
 }
 
 // Install names how the bridge runs: the Home Assistant add-on (the

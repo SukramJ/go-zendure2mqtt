@@ -58,6 +58,7 @@ internal/
   harender              Geräte-Dokumente und Topic-Layout (auf go-hamqtt)
   virtual               virtuelle Lade-/Entlade-Switches
   evcc                  evcc-Profil (Messwerte, Batteriemodus)
+  evccstore             Batteriemodus über einen Neustart (eine Datei je Gerät)
   diag                  Diagnoseberichte: Codes, Klassifikation, Ablage
   discovery             dependency-freier mDNS-Browser (_zendure._tcp)
   state                 thread-safer Snapshot-Cache (nur bei aktivem Web-UI)

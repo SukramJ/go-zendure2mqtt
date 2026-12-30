@@ -33,6 +33,7 @@ import (
 	"github.com/SukramJ/go-zendure2mqtt/internal/config"
 	"github.com/SukramJ/go-zendure2mqtt/internal/coordinator"
 	"github.com/SukramJ/go-zendure2mqtt/internal/diag"
+	"github.com/SukramJ/go-zendure2mqtt/internal/evccstore"
 	"github.com/SukramJ/go-zendure2mqtt/internal/harender"
 	"github.com/SukramJ/go-zendure2mqtt/internal/hass"
 	"github.com/SukramJ/go-zendure2mqtt/internal/source"
@@ -242,6 +243,12 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		store = state.New()
 	}
 
+	// --- evcc battery modes over a restart ---
+	var evccStore *evccstore.Store
+	if dir := diag.DataDir(os.Getenv); dir != "" {
+		evccStore = evccstore.New(dir)
+	}
+
 	// --- Coordinator ---
 	coord := coordinator.New(coordinator.Deps{
 		Cfg:        cfg,
@@ -254,6 +261,7 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		HARuntime:  haRuntime,
 		StatePlane: statePlane,
 		Reports:    reports,
+		EVCCStore:  evccStore,
 
 		MQTTConnected: mqttClient.IsConnected,
 	})

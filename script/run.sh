@@ -72,8 +72,8 @@ export ZENDURE_MQTT_STATS_INTERVAL="$(bashio::config 'mqtt_stats_interval')"
 # daemon believe it is supervised; restart the add-on from Home Assistant.
 export ZENDURE_SUPERVISED=0
 
-# Diagnostic reports survive a restart in the add-on's own volume
-# (/data/diagreports).
+# Diagnostic reports (/data/diagreports) and the evcc battery mode survive a
+# restart in the add-on's own volume.
 export ZENDURE_DATA_DIR=/data
 
 # --- Home Assistant discovery ---
