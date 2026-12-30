@@ -5,13 +5,28 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
-## Unreleased
+## 1.3.0
 
-evcc: `holddischarge` right after `charge` ends the forced charging: the bridge
-puts the unit's AC mode and charge limit back to what they were before it first
-wrote them, after `discharge` too. It used to leave them until `normal`. Not
-verified on a real unit. In local mode a report that a newer write has overtaken
-no longer decides which settings `normal` restores. No option changed.
+Update while evcc holds no battery mode. Otherwise the add-on refuses battery
+modes with a warning until you set the unit's AC mode and limits once by hand.
+
+evcc battery modes: the wanted mode and the settings `normal` restores are kept
+in `/data`, so they survive a restart. `normal` is repeated until it has
+arrived, and leaves settings alone that the add-on did not write.
+`holddischarge` right after `charge` ends the forced charging: the add-on puts
+the unit's AC mode and charge limit back to what they were before it first wrote
+them, after `discharge` too. In local mode a report that a newer write has
+overtaken no longer decides which settings `normal` restores. `batterymode` can
+be `unknown` while a mode is not confirmed, in cloud mode after every change
+until the unit reports it; an automation that compares it has to expect that.
+Not verified on a real unit.
+
+A command writes only values the catalogue has. If a unit runs
+with a limit above 2400 W, the add-on cannot use the stored settings after a
+restart during a battery mode. The
+local connection stays with the configured address, and a unit's reports add a
+bounded number of topics. The documentation says what the encryption of the
+cloud connection does not cover. No option changed.
 
 ## 1.2.0
 
