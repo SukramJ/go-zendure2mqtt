@@ -76,8 +76,15 @@ Settings → Add-ons → Add-on Store), then install **go-zendure2mqtt**. See [a
 > session about every second (why is not verified), so cloud mode only
 > trickles telemetry — **local mode is the
 > recommended path.** The reconnect is hardened (event-driven, stability-aware
-> backoff). The cloud cert is non-standard, so `CLOUD_TLS_VERIFY` defaults off
-> (the connection stays TLS-encrypted).
+> backoff).
+>
+> **The bridge cannot check that it talks to Zendure's broker.** The connection
+> is encrypted, but the certificate the broker shows does not prove whose it is,
+> and no setting of the bridge changes that. Somebody who can redirect the
+> connection could read the telemetry and the login and control the units. With
+> `CLOUD_TLS_VERIFY: true` the bridge insists on a certificate it can check, and
+> the connection fails for as long as the broker shows this one. If you need the
+> certainty, use local mode.
 
 ## Diagnostic CLI
 

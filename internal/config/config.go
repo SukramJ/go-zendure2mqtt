@@ -79,9 +79,10 @@ type Config struct {
 	// does not crash-loop.
 	CloudAppToken string `yaml:"CLOUD_APP_TOKEN"`
 	// CloudTLSVerify enforces standard TLS certificate verification for the
-	// cloud broker. It defaults to false because the Zendure cloud presents a
-	// non-standard certificate that fails Go's verifier; the connection stays
-	// TLS-encrypted regardless. Set true to require a valid certificate.
+	// cloud broker. It defaults to false because the certificate the broker
+	// presents does not prove whose it is, so the check fails on every system:
+	// the connection is encrypted, but the bridge cannot tell that it talks to
+	// Zendure. The local transport does not depend on it.
 	CloudTLSVerify bool `yaml:"CLOUD_TLS_VERIFY"`
 
 	// --- MQTT (output broker) ---

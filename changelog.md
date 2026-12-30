@@ -44,6 +44,17 @@
   warning until the unit has reported them, because `normal` could not restore
   them.
 
+## Changed
+
+- **Cloud mode says what its encryption does not cover**: the connection to the
+  cloud broker is encrypted, but its certificate does not prove whose it is, so
+  the bridge cannot check that it talks to Zendure. README, configuration
+  template, add-on documentation, the log warning (`cloud.tls_insecure`) and the
+  configuration page of the web UI now say so; they used to call the
+  certificate "non-standard". `CLOUD_TLS_VERIFY` works as before: `true` makes
+  the connection fail while the broker shows this certificate. **What to do:**
+  if you need the certainty, use `CONNECTION: local`.
+
 # Version 1.2.0 (2026-12-30)
 
 ## Added

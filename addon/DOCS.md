@@ -27,7 +27,7 @@ For a standard Home Assistant install with the Mosquitto broker:
 | `refresh` | int | `15` | Local HTTP poll interval (seconds). |
 | `local_devices` | list | `[]` | Devices to poll in local mode. Each entry: `sn` (serial), `host` (IP/hostname), optional `device_name` (friendly name that replaces the serial in Home Assistant device names and entity_ids), optional `model`. |
 | `cloud_app_token` | password | `""` | Base64 app token from the Zendure app (cloud mode). Decodes to `<api_url>.<appKey>`. |
-| `cloud_tls_verify` | bool | `false` | Enforce strict TLS certificate verification for the cloud broker. The Zendure cloud cert is non-standard, so this is off by default (the connection stays TLS-encrypted). |
+| `cloud_tls_verify` | bool | `false` | Insist on a cloud broker certificate that can be checked. The connection is encrypted either way, but the certificate Zendure's broker shows does not prove whose it is: with `false` the add-on cannot check that it talks to Zendure, with `true` the connection fails for as long as the broker shows this certificate. If you need the certainty, use `connection: local`. |
 | `mqtt_server` | str | `""` | MQTT broker host. **Leave empty** to auto-use the Home Assistant MQTT broker. Set only to target a different broker. |
 | `mqtt_port` | int | `1883` | MQTT broker port. Only used when `mqtt_server` is set. |
 | `mqtt_login` | str | `""` | MQTT username. Only used when `mqtt_server` is set. |
