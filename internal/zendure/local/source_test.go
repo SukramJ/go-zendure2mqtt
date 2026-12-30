@@ -4,6 +4,7 @@
 package local
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -85,5 +86,35 @@ func TestPollReportsReachability(t *testing.T) {
 	}
 	if got, want := fmt.Sprint(o.reachable["DOWN"]), "[false false true]"; got != want {
 		t.Errorf("DOWN reachable = %s, want %s", got, want)
+	}
+}
+
+// A unit answers for itself: an answer that names another address ends the
+// call, for a poll and for a write, and the other address is never asked.
+func TestRedirectIsNotFollowed(t *testing.T) {
+	for _, code := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		var asked atomic.Int32
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			asked.Add(1)
+			_, _ = w.Write([]byte(`{"sn":"OTHER","properties":{"electricLevel":1}}`))
+		}))
+		unit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/elsewhere", code)
+		}))
+
+		b := New([]DeviceConfig{{SN: "SN1", Host: strings.TrimPrefix(unit.URL, "http://")}}, 0, nil)
+		dev := b.Devices()[0]
+		var status *StatusError
+		if _, err := b.Read(t.Context(), dev); !errors.As(err, &status) || status.Status != code {
+			t.Errorf("%d: Read error = %v, want the status", code, err)
+		}
+		if err := b.Write(t.Context(), dev, map[string]any{"acMode": 1}); !errors.As(err, &status) || status.Status != code {
+			t.Errorf("%d: Write error = %v, want the status", code, err)
+		}
+		if n := asked.Load(); n != 0 {
+			t.Errorf("%d: the other address got %d requests, want none", code, n)
+		}
+		unit.Close()
+		other.Close()
 	}
 }

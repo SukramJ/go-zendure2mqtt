@@ -33,6 +33,7 @@ import (
 
 	"github.com/SukramJ/go-zendure2mqtt/internal/catalog"
 	"github.com/SukramJ/go-zendure2mqtt/internal/config"
+	"github.com/SukramJ/go-zendure2mqtt/internal/evccstore"
 	"github.com/SukramJ/go-zendure2mqtt/internal/harender"
 	"github.com/SukramJ/go-zendure2mqtt/internal/hass"
 	"github.com/SukramJ/go-zendure2mqtt/internal/process"
@@ -51,6 +52,10 @@ type Deps struct {
 	HASS    *hass.Discovery // nil when HA discovery is disabled
 	State   *state.Store    // nil when the diagnostic web UI is disabled
 	Logger  *slog.Logger
+
+	// EVCCStore keeps the evcc battery modes over a restart. nil keeps them in
+	// memory only, and the units are restored when the coordinator stops.
+	EVCCStore *evccstore.Store
 
 	// Reports receives the command reports; nil records none.
 	Reports *diagreport.Store
@@ -107,6 +112,9 @@ type Coordinator struct {
 	// [migrateWindow]. Only tests set it.
 	migrateWindow time.Duration
 
+	// limiter bounds what a unit's reports may add to the topic tree.
+	limiter process.Limiter
+
 	unmappedMu   sync.Mutex
 	unmappedSeen map[string]struct{} // see warnUnmapped
 
@@ -118,8 +126,8 @@ type Coordinator struct {
 	last   map[string]lastReport
 	reach  map[string]bool
 
-	// evcc is the shared evcc profile's battery-mode state, nil while
-	// EVCC_ENABLE is off — see evcc.go.
+	// evcc is the shared evcc profile's battery-mode state, see evcc.go. nil
+	// with EVCC_ENABLE off and no EVCCStore.
 	evcc *evccPlane
 
 	diag diagState
@@ -195,10 +203,21 @@ func New(deps Deps) *Coordinator {
 		panic("coordinator: register the set route: " + err.Error())
 	}
 	if deps.Cfg.EVCCEnable {
-		c.evcc = newEVCCPlane()
 		// One level deeper than the set route, so the two never overlap.
 		if err := c.commands.HandleSet(c.topics.EVCCCommandFilter(), c.handleEVCCSet); err != nil {
 			panic("coordinator: register the evcc route: " + err.Error())
+		}
+		if deps.EVCCStore == nil {
+			logger.Warn("coordinator.evcc_state_in_memory",
+				slog.String("hint", "no data directory (ZENDURE_DATA_DIR): a battery mode other than normal ends when the bridge stops, and a crash leaves the unit in it"))
+		}
+	}
+	// With EVCC_ENABLE off a file may still say that a unit is in a mode of
+	// the time before; the plane then only returns it to normal.
+	if deps.Cfg.EVCCEnable || deps.EVCCStore != nil {
+		c.evcc = newEVCCPlane()
+		for sn := range bySN {
+			c.evccUnit(sn) // a mode held over the restart, before the first report
 		}
 	}
 	if o, ok := deps.Backend.(source.Observable); ok {
@@ -398,14 +417,22 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	// the bridge's own status topic now, every known device's tree now, and
 	// a device first learned from a cloud report when it reports.
 	go c.migrateBridge(ctx)
-	if c.evcc != nil && c.deps.Cfg.EVCCBatteryModeTimeout > 0 {
+	if c.evcc != nil {
 		go c.runEVCCFallback(ctx, c.deps.Cfg.EVCCBatteryModeTimeoutDuration())
 	}
 	for _, dev := range c.deps.Backend.Devices() {
 		c.migrateDevice(ctx, dev.SN)
 	}
 
-	return c.deps.Backend.Run(ctx, func(r source.Reading) {
+	// The backend outlives ctx by what stopEVCC needs: the cloud backend writes
+	// through the session it closes when it stops.
+	bctx, stopBackend := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopBackend()
+	defer context.AfterFunc(ctx, func() {
+		defer stopBackend()
+		c.stopEVCC(bctx)
+	})()
+	return c.deps.Backend.Run(bctx, func(r source.Reading) {
 		c.onReading(ctx, r)
 	})
 }
@@ -635,7 +662,17 @@ func (c *Coordinator) onReading(ctx context.Context, r source.Reading) {
 
 // publish resolves a report (catalogued points + virtual switches) and emits
 // each point's state plus, on first sight, the HA discovery configs.
+//
+// The report is brought within the limits of [process.Limiter] first, and only
+// that one is kept: everything the coordinator derives from a report later —
+// the documents on a reconnect, a device profile — is within them too.
 func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *model.Report) {
+	report, reached := c.limiter.Limit(dev.SN, report, c.deps.Catalog)
+	for _, e := range reached {
+		c.logger.Warn("coordinator.report_limit",
+			slog.String("sn", dev.SN), slog.String("what", e.What), slog.Int("limit", e.Limit),
+			slog.String("hint", "the unit reports more than the bridge publishes; the rest is left out until the next restart"))
+	}
 	resolved := process.Resolve(report, c.deps.Catalog)
 	points := slices.Concat(resolved, c.switchPoints(report))
 
@@ -671,8 +708,13 @@ func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *mo
 			written++
 		}
 	}
-	if c.evcc != nil {
+	switch {
+	case c.deps.Cfg.EVCCEnable:
 		c.publishEVCC(ctx, dev, report)
+	case c.evcc != nil:
+		c.evcc.mu.Lock()
+		c.evccUnit(dev.SN) // a unit learned from the cloud reads its file here
+		c.evcc.mu.Unlock()
 	}
 	// written is reported beside points because the gap between them is the
 	// measurable effect of the dedup gate: this bridge polls every 15s and
@@ -1100,32 +1142,43 @@ func (c *Coordinator) switchProps(leaf string, v publisher.SetValue) (props map[
 
 // decodeSet turns a normalised `set` value into the value the device expects.
 //
-// An enum entry takes its token in any case, or either language's label, and
-// writes the raw code behind it ([publisher.SetValue.Enum] over
-// [harender.Enum]); a bare number still reaches [decodeCommand] and is
-// written as that code, as before. Anything else goes through decodeCommand
-// unchanged. A structured payload names no value this bridge could write, and
-// a select given neither a token nor a number is rejected rather than handed
-// to the device as text.
+// An enum entry takes its token in any case, either language's label
+// ([publisher.SetValue.Enum] over [harender.Enum]) or one of its raw codes,
+// and writes that code. A value the catalog's map does not carry is rejected.
+// Anything else goes through [decodeCommand]. A structured payload names no
+// value this bridge could write.
 func decodeSet(entry catalog.Entry, v publisher.SetValue) (any, bool) {
 	if v.Structured() {
 		return nil, false
 	}
 	if enum := harender.Enum(entry); enum != nil {
-		if token, err := v.Enum(enum, true); err == nil {
-			code, _ := entry.CodeForToken(token)
-			if i, err := strconv.Atoi(code); err == nil {
-				return i, true
+		token, err := v.Enum(enum, true)
+		if err != nil {
+			var known bool
+			if token, known = tokenOfCode(entry, v); !known {
+				return nil, false
 			}
-			return code, true
 		}
-		value, ok := decodeCommand(entry, v.Text)
-		if _, text := value.(string); text {
-			return nil, false
+		code, _ := entry.CodeForToken(token)
+		if i, err := strconv.Atoi(code); err == nil {
+			return i, true
 		}
-		return value, ok
+		return code, true
 	}
 	return decodeCommand(entry, v.Text)
+}
+
+// tokenOfCode reads a `set` value as a raw code of entry's value map: the
+// code itself, or a number equal to it ("2.0" for "2").
+func tokenOfCode(entry catalog.Entry, v publisher.SetValue) (string, bool) {
+	if token, ok := entry.Token(v.Text); ok {
+		return token, true
+	}
+	f, err := v.Number(math.MinInt32, math.MaxInt32, 0)
+	if err != nil || f != math.Trunc(f) {
+		return "", false
+	}
+	return entry.Token(strconv.Itoa(int(f)))
 }
 
 // decodeCommand turns a plain `set` value into the value the device expects,
@@ -1134,29 +1187,41 @@ func decodeSet(entry catalog.Entry, v publisher.SetValue) (any, bool) {
 // for other publishers), then converted to the device's raw units by
 // inverting the read scaling (read is (raw-offset)/scale, so write is
 // value*scale+offset) and rounded to an integer — Zendure properties are
-// integer-valued. NaN/Inf and out-of-int64-range values are rejected so
-// garbage never reaches the hardware. Non-numeric payloads stay strings.
+// integer-valued. A number is a finite decimal ([publisher.SetValue.Number]);
+// anything else is rejected, except text for an entry that declares nothing
+// numeric ([isNumeric]).
 func decodeCommand(entry catalog.Entry, payload string) (any, bool) {
 	payload = strings.TrimSpace(payload)
-	if f, err := strconv.ParseFloat(payload, 64); err == nil {
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, false
-		}
-		// Bounds are expressed in display units, so clamp before un-scaling.
-		if entry.Min != nil && f < *entry.Min {
-			f = *entry.Min
-		}
-		if entry.Max != nil && f > *entry.Max {
-			f = *entry.Max
-		}
-		if entry.Scale != 0 {
-			f *= entry.Scale
-		}
-		f += entry.Offset
-		if f < math.MinInt64 || f > math.MaxInt64 {
-			return nil, false
-		}
-		return int(math.Round(f)), true
+	// Bounds are expressed in display units, so clamp before un-scaling.
+	low, high := math.Inf(-1), math.Inf(1)
+	if entry.Min != nil {
+		low = *entry.Min
 	}
-	return payload, true
+	if entry.Max != nil {
+		high = *entry.Max
+	}
+	f, err := publisher.SetValue{Text: payload}.Number(low, high, 0)
+	if err != nil {
+		// NaN, infinity and an overflowing number are no text either.
+		x, perr := strconv.ParseFloat(payload, 64)
+		if isNumeric(entry) || errors.Is(perr, strconv.ErrRange) || (perr == nil && (math.IsNaN(x) || math.IsInf(x, 0))) {
+			return nil, false
+		}
+		return payload, true
+	}
+	if entry.Scale != 0 {
+		f *= entry.Scale
+	}
+	f += entry.Offset
+	if f < math.MinInt64 || f >= math.MaxInt64 {
+		return nil, false
+	}
+	return int(math.Round(f)), true
+}
+
+// isNumeric reports whether the catalog declares entry as a number: by its
+// platform, or by bounds or a scaling that only a number can have.
+func isNumeric(entry catalog.Entry) bool {
+	return entry.Platform == "number" || entry.Min != nil || entry.Max != nil || entry.Step != nil ||
+		entry.Scale != 0 || entry.Offset != 0
 }

@@ -25,13 +25,27 @@ type writeRecorder struct {
 	goldenBackend
 	mu     sync.Mutex
 	writes []map[string]any
+	// fail is what a write returns after it was recorded: with an error, the
+	// write arrived and its answer did not.
+	fail error
+	// onWrite, when set, runs before a write is recorded.
+	onWrite func()
 }
 
 func (w *writeRecorder) Write(_ context.Context, _ source.Device, props map[string]any) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.onWrite != nil {
+		w.onWrite()
+	}
 	w.writes = append(w.writes, maps.Clone(props))
-	return nil
+	return w.fail
+}
+
+func (w *writeRecorder) setFail(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fail = err
 }
 
 func (w *writeRecorder) take() []map[string]any {
@@ -133,6 +147,19 @@ func TestSetAppliesTheConventionsConversions(t *testing.T) {
 		{"config/ac_mode", "bogus", nil},
 		{"config/charge_active", "maybe", nil},
 		{"config/input_limit", `{"watts": 5}`, nil},
+		// A number item takes a finite decimal and nothing else.
+		{"config/input_limit", "abc", nil},
+		{"config/input_limit", "true", nil},
+		{"config/input_limit", "0x10", nil},
+		{"config/input_limit", "0x1p4", nil},
+		{"config/input_limit", "1e400", nil},
+		{"config/input_limit", `{"val": "abc"}`, nil},
+		// A select item takes a number only when it is a code of its map.
+		{"config/ac_mode", "2.0", map[string]any{"acMode": 2}},
+		{"config/ac_mode", "7", nil},
+		{"config/ac_mode", "-5", nil},
+		{"config/ac_mode", "1.4", nil},
+		{"config/smart_mode", "9223372036854775807", nil},
 		{"now/electric_level", "50", nil},
 	} {
 		rig := newCommandRig(t)

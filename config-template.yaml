@@ -26,9 +26,11 @@ LOCAL_DEVICES:
 # Base64 "app token" obtained from the Zendure app. Decodes to
 # "<api_url>.<appKey>". Leave empty for local-only operation.
 CLOUD_APP_TOKEN: ""
-# The Zendure cloud broker presents a non-standard TLS certificate; keep this
-# false (connection stays TLS-encrypted). Set true only to enforce strict
-# certificate verification.
+# The connection to the Zendure cloud broker is encrypted, but its certificate
+# does not prove that it is Zendure's: the bridge cannot check whom it talks to.
+# true insists on a certificate that can be checked, and the connection fails
+# for as long as the broker shows this one. If you need the certainty, use
+# CONNECTION: local.
 CLOUD_TLS_VERIFY: false
 
 # --- MQTT (the broker the bridge publishes to) ---

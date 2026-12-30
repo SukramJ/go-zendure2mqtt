@@ -23,6 +23,18 @@ import (
 // DefaultHTTPTimeout bounds a single request to a device.
 const DefaultHTTPTimeout = 10 * time.Second
 
+// NewHTTPClient returns the client every request to a device goes through. It
+// follows no redirect: the answer comes from an unauthenticated peer, and
+// following it would send the request — a write with its body included — to an
+// address the operator did not configure. The redirect is the answer then, and
+// fails as a [StatusError].
+func NewHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       DefaultHTTPTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // maxBodyBytes caps a device HTTP response. Real reports are a few KB; the
 // client Timeout bounds duration but not bytes, so without this a malfunctioning
 // or spoofed LAN peer (the transport is unauthenticated plain HTTP) could stream

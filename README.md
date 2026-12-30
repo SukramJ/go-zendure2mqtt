@@ -76,8 +76,15 @@ Settings → Add-ons → Add-on Store), then install **go-zendure2mqtt**. See [a
 > session about every second (why is not verified), so cloud mode only
 > trickles telemetry — **local mode is the
 > recommended path.** The reconnect is hardened (event-driven, stability-aware
-> backoff). The cloud cert is non-standard, so `CLOUD_TLS_VERIFY` defaults off
-> (the connection stays TLS-encrypted).
+> backoff).
+>
+> **The bridge cannot check that it talks to Zendure's broker.** The connection
+> is encrypted, but the certificate the broker shows does not prove whose it is,
+> and no setting of the bridge changes that. Somebody who can redirect the
+> connection could read the telemetry and the login and control the units. With
+> `CLOUD_TLS_VERIFY: true` the bridge insists on a certificate it can check, and
+> the connection fails for as long as the broker shows this one. If you need the
+> certainty, use local mode.
 
 ## Diagnostic CLI
 
@@ -169,7 +176,9 @@ configured.
 | — | `zendure/maintenance/set/loglevel`, `…/set/restart`, `…/stats` |
 
 `<group>` is `now`, `config`, `static` or `misc` (properties the catalog does
-not map yet, published without a Home Assistant entity).
+not map yet, published without a Home Assistant entity). Per unit at most 256
+such properties and 16 battery packs are published; the log names a limit that
+was reached (`coordinator.report_limit`).
 
 **Status** items are retained, QoS 0, and always a status object:
 
@@ -350,6 +359,8 @@ The newest 20 reports per kind are kept in `$ZENDURE_DATA_DIR/diagreports`
 `$XDG_STATE_HOME/zendure2mqtt/diagreports` or
 `~/.local/state/zendure2mqtt/diagreports`; without a writable directory they
 stay in memory. In a container, mount a volume and set `ZENDURE_DATA_DIR`.
+With `EVCC_ENABLE` the same data directory keeps the evcc battery mode over a
+restart ([docs/evcc.md](docs/evcc.md#battery-modes)).
 
 | Code | Who acts | Meaning |
 | --- | --- | --- |

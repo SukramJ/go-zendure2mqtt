@@ -58,6 +58,7 @@ internal/
   harender              Geräte-Dokumente und Topic-Layout (auf go-hamqtt)
   virtual               virtuelle Lade-/Entlade-Switches
   evcc                  evcc-Profil (Messwerte, Batteriemodus)
+  evccstore             Batteriemodus über einen Neustart (eine Datei je Gerät)
   diag                  Diagnoseberichte: Codes, Klassifikation, Ablage
   discovery             dependency-freier mDNS-Browser (_zendure._tcp)
   state                 thread-safer Snapshot-Cache (nur bei aktivem Web-UI)
@@ -177,11 +178,13 @@ Login **und** Cloud-MQTT-Stream sind in `internal/zendure/cloud` real
 implementiert (auf dem Client von go-mqtt, mit eigener Reconnect-Schleife; Login
 testbar via `zendure2mqtt-util cloud-login`).
 
-**TLS-Hinweis:** Der Zendure-Cloud-Broker präsentiert ein **nicht
-standardkonformes Zertifikat** (`x509: … not standards compliant`). Daher ist
-die Zertifikatsprüfung per Default aus (`CLOUD_TLS_VERIFY: false`) — die
-Verbindung bleibt TLS-verschlüsselt, nur unverifiziert; opt-in strikt via
-`CLOUD_TLS_VERIFY: true`.
+**TLS-Hinweis:** Die Verbindung zum Zendure-Cloud-Broker ist verschlüsselt,
+aber das Zertifikat des Brokers **belegt nicht, wem es gehört** (geprüft am
+2026-12-30 von Linux aus). Die Bridge kann also nicht feststellen, ob sie mit
+Zendure spricht. Eine strenge Prüfung (`CLOUD_TLS_VERIFY: true`) scheitert auf
+jedem System, solange der Broker dieses Zertifikat zeigt; der Default bleibt
+`false`. Eine weitere Option dafür gibt es bewusst nicht: ändern kann das nur
+Zendure. Wer die Gewissheit braucht, nimmt den lokalen Transport.
 
 **Reconnect-Härtung:** Das Cloud-Backend fährt eine eigene, **ereignisgetriebene
 stabilitätsbewusste** Reconnect-Schleife (statt der generischen Lifecycle):

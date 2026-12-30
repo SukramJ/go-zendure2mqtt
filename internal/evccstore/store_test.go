@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The go-zendure2mqtt Authors.
+
+package evccstore_test
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SukramJ/go-zendure2mqtt/internal/evcc"
+	"github.com/SukramJ/go-zendure2mqtt/internal/evccstore"
+)
+
+func TestSaveAndLoad(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new", "data")
+	s := evccstore.New(dir)
+	if _, ok, err := s.Load("SN1"); ok || err != nil {
+		t.Fatalf("Load without a file = %v, %v", ok, err)
+	}
+	want := evccstore.State{
+		Wanted: evcc.ModeCharge, Applied: evcc.ModeCharge,
+		Restore: map[string]int{"acMode": 2, "outputLimit": 800}, Sent: []string{"acMode"},
+		LastCommand: time.Date(2026, 12, 30, 12, 0, 0, 5, time.UTC),
+	}
+	for _, sn := range []string{"SN1", "../a/b", ".."} {
+		if err := s.Save(sn, want); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok, err := s.Load(sn); err != nil || !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("Load(%q) = %+v, %v, %v", sn, got, ok, err)
+		}
+		if filepath.Dir(s.Path(sn)) != dir {
+			t.Errorf("Path(%q) = %s, outside the directory", sn, s.Path(sn))
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("%d files, %v; want one per unit and no temporary one", len(entries), err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(s.Path("SN1")); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %v, %v, want 0600", fi.Mode(), err)
+		}
+	}
+}
+
+func TestLoadRefusesWhatItCannotActOn(t *testing.T) {
+	s := evccstore.New(t.TempDir())
+	for name, doc := range map[string]string{
+		"no JSON":              `{"version":`,
+		"another version":      `{"version":2,"serial":"SN1","wanted":"normal"}`,
+		"another unit":         `{"version":1,"serial":"SN2","wanted":"normal"}`,
+		"an unknown mode":      `{"version":1,"serial":"SN1","wanted":"boost","restore":{"acMode":1}}`,
+		"two modes":            `{"version":1,"serial":"SN1","wanted":"normal","applied":"charge","restore":{"acMode":1}}`,
+		"nothing to restore":   `{"version":1,"serial":"SN1","wanted":"charge"}`,
+		"sent without restore": `{"version":1,"serial":"SN1","wanted":"normal","sent":["acMode"]}`,
+		"another property":     `{"version":1,"serial":"SN1","wanted":"charge","restore":{"inverseMaxPower":1}}`,
+		"another one sent":     `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":1},"sent":["inverseMaxPower"]}`,
+		"text for a number":    `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":"1"}}`,
+	} {
+		if err := os.WriteFile(s.Path("SN1"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.Load("SN1"); ok || err == nil || !strings.Contains(err.Error(), "evccstore") {
+			t.Errorf("%s: Load = %v, %v; want an error", name, ok, err)
+		}
+	}
+}

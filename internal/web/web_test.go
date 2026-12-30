@@ -247,3 +247,30 @@ func TestErrorsAreBridgeUIs(t *testing.T) {
 		t.Error("state errors are not go-bridgeui's")
 	}
 }
+
+// cloudBackend is a bridge on the cloud transport.
+type cloudBackend struct {
+	fakeBackend
+	verify bool
+}
+
+func (c *cloudBackend) Config() state.ConfigView {
+	return state.ConfigView{Connection: "cloud", CloudTokenSet: true, CloudTLSVerify: c.verify}
+}
+
+// The connection tile of cloud mode says that the link is encrypted and
+// whether its other end is checked.
+func TestCloudConnectionTile(t *testing.T) {
+	for lang, want := range map[string][2]string{
+		"en": {"token set · encrypted, broker not verified", "token set · broker certificate is checked"},
+		"de": {"Token gesetzt · verschlüsselt, Broker nicht überprüfbar", "Token gesetzt · Zertifikat des Brokers wird geprüft"},
+	} {
+		for i, verify := range []bool{false, true} {
+			a := newAdapter(lang)
+			a.b = &cloudBackend{verify: verify}
+			if got := a.Config()[0].Sub; got != want[i] {
+				t.Errorf("%s, verify %v: %q, want %q", lang, verify, got, want[i])
+			}
+		}
+	}
+}

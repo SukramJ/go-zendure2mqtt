@@ -1,4 +1,6 @@
 {
+  "cfg.brokerChecked": "Zertifikat des Brokers wird geprüft",
+  "cfg.brokerUnchecked": "verschlüsselt, Broker nicht überprüfbar",
   "cfg.chargeActive": "Leistung „Laden aktiv“",
   "cfg.connection": "Verbindung",
   "cfg.debug": "Debug",

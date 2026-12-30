@@ -239,10 +239,10 @@ func (b *Backend) Run(ctx context.Context, onReading source.Handler) error {
 	b.mu.RUnlock()
 	host, port := creds.HostPort()
 
-	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !b.tlsVerify} //nolint:gosec // Zendure's cloud cert is non-standard; opt in to strict via CLOUD_TLS_VERIFY
+	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !b.tlsVerify} //nolint:gosec // the broker's certificate cannot be verified; said below and in the README
 	if !b.tlsVerify {
 		b.logger.Warn("cloud.tls_insecure",
-			slog.String("hint", "Zendure cloud cert is non-standard; TLS verification disabled (connection stays encrypted). Set CLOUD_TLS_VERIFY: true to enforce."))
+			slog.String("hint", tlsUnverifiedHint))
 	}
 	client := mqtt.NewTCPClient(mqtt.TCPConfig{
 		BrokerURL: fmt.Sprintf("tls://%s:%d", host, port),
@@ -266,6 +266,10 @@ func (b *Backend) Run(ctx context.Context, onReading source.Handler) error {
 	b.connectLoop(ctx, client)
 	return nil
 }
+
+// tlsUnverifiedHint is the warning of a session without certificate
+// verification.
+const tlsUnverifiedHint = "the connection is encrypted, but the broker's certificate does not prove whose it is: the bridge cannot check that it talks to Zendure. If you need that, use CONNECTION: local"
 
 // Reconnect timings for the cloud session.
 const (

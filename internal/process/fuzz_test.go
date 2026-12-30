@@ -61,8 +61,8 @@ func loadFuzzCatalog(tb testing.TB) *catalog.Catalog {
 
 // maxFuzzTopicLen bounds the generated inputs for the end-to-end target.
 //
-// It is a carve-out, not a rule of the code under test. Nothing bounds the
-// length of a property name: validPackSN caps a serial at maxPackSNLen (64),
+// It is a carve-out, not a rule of the code under test, which does not bound
+// the length of a property name (Limiter does, before Resolve): validPackSN caps a serial at maxPackSNLen (64),
 // but sanitizeSegment passes a name of any length through, so a property name
 // longer than protocol.ValidateTopicName's 65535-byte topic limit yields a
 // topic go-mqtt refuses. The bound keeps this target on the parsing.

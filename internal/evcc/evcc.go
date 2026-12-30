@@ -122,6 +122,22 @@ const (
 	propSmartMode   = "smartMode"       // 1: not persisted to flash
 )
 
+// properties are every raw property the profile reads.
+var properties = []string{
+	propPackInput, propOutputPack, propLevel, propSolarInput, propChargeLimit, propInverseMax,
+	propMinSoC, propSocSet, propACMode, propInputLimit, propOutputLimit, propSmartMode,
+}
+
+// Merge copies the properties the profile reads from a report into props and
+// leaves the others out.
+func Merge(props, report map[string]any) {
+	for _, k := range properties {
+		if v, ok := report[k]; ok {
+			props[k] = v
+		}
+	}
+}
+
 // Value is one derived profile value.
 type Value struct {
 	Item
@@ -172,6 +188,10 @@ const (
 	ModeDischarge     Mode = "discharge"
 )
 
+// StatusUnknown is published, never accepted, as the battery mode while the
+// bridge cannot tell which one the unit is in.
+const StatusUnknown Mode = "unknown"
+
 // Modes lists the supported battery modes in evcc's order — what an
 // evcc.yaml declares as `batterymodes`, since evcc cannot ask an MQTT setter.
 func Modes() []Mode {
@@ -207,6 +227,48 @@ var ErrNoDischargePower = errors.New("evcc: discharge needs the unit's inverseMa
 // the first mode other than normal are what `normal` restores.
 var controlled = []string{propACMode, propInputLimit, propOutputLimit, propSmartMode}
 
+// Controlled reports whether a battery mode may write the raw property name.
+func Controlled(name string) bool { return slices.Contains(controlled, name) }
+
+// Forced reports whether props look like a mode other than normal: whether
+// the unit reports everything one of them writes. chargeW is [Target]'s. It
+// cannot tell the bridge's own write from the same settings made elsewhere.
+func Forced(props map[string]any, chargeW int) bool {
+	for _, m := range Modes() {
+		target, err := Target(m, props, chargeW)
+		if err == nil && target != nil && Diff(target, props) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Remember returns the state `normal` restores after a mode wrote target over
+// props: what props report, except for the properties in sent, which the bridge
+// has written already and whose earlier value is in saved. Without a value for
+// a property of target it returns [ErrNotReported]: the mode would overwrite a
+// setting nobody could restore. smartMode is exempt, it only says where the
+// unit keeps the limits.
+func Remember(saved map[string]any, sent map[string]bool, target, props map[string]any) (map[string]any, error) {
+	out := Snapshot(props)
+	for k := range sent {
+		delete(out, k)
+		if v, ok := saved[k]; ok {
+			out[k] = v
+		}
+	}
+	for k := range target {
+		if _, ok := out[k]; !ok && k != propSmartMode {
+			return nil, fmt.Errorf("%w: %s", ErrNotReported, k)
+		}
+	}
+	return out, nil
+}
+
+// ErrNotReported refuses a mode for a unit that has not reported a setting the
+// mode would overwrite.
+var ErrNotReported = errors.New("evcc: the unit has not reported yet what normal would have to restore")
+
 // Target is the property set a mode asks for. chargeW is the input limit
 // `charge` writes when the unit does not report chargeMaxLimit.
 //
@@ -236,14 +298,14 @@ func Target(m Mode, props map[string]any, chargeW int) (map[string]any, error) {
 			return nil, ErrNoDischargePower
 		}
 		return map[string]any{propSmartMode: 1, propACMode: 2, propInputLimit: 0, propOutputLimit: int(math.Round(v))}, nil
-	case ModeNormal:
+	case ModeNormal, StatusUnknown:
 	}
 	return nil, nil
 }
 
-// Snapshot returns the controlled properties as props reports them, the
-// state `normal` restores. A property the unit has not reported is left out:
-// it cannot be restored to a value nobody saw.
+// Snapshot returns the controlled properties as props reports them. A property
+// the unit has not reported is left out: it cannot be restored to a value
+// nobody saw.
 func Snapshot(props map[string]any) map[string]any {
 	out := map[string]any{}
 	for _, k := range controlled {
@@ -253,6 +315,9 @@ func Snapshot(props map[string]any) map[string]any {
 	}
 	return out
 }
+
+// Complete reports whether props have every property a battery mode may write.
+func Complete(props map[string]any) bool { return len(Snapshot(props)) == len(controlled) }
 
 // Diff returns the entries of want whose value props does not already
 // report, so a value the unit already has costs no write. Nil when nothing

@@ -1,3 +1,60 @@
+# Unreleased
+
+## Fixed
+
+- **A command writes only values the catalogue has**: a number item takes a
+  finite decimal number, and a select item a number only when it is one of the
+  codes in its `value_map`. Text for a number (`abc`, `true`, `0x10`, `1e400`)
+  and an unknown code (`ac_mode` 7) used to be sent to the unit; they are now
+  refused with a warning, like any other value that is not valid. The same
+  holds for the web UI.
+- **The local connection stays with the configured address**: an HTTP redirect
+  in a unit's answer is no longer followed, neither for a poll nor for a write,
+  nor by `zendure2mqtt-util`. It counts as a failed request with its status.
+- **A unit's reports add a bounded number of topics**: per unit at most 256
+  properties and, over all its battery packs, 64 pack properties without an
+  entry in `zendure.yaml`, and 16 packs; names up to 128 bytes, values up to
+  4096. The first names count until the next restart, catalogued properties are
+  always published. The log says once per unit which limit was reached
+  (`coordinator.report_limit`). Before, every new name stayed in memory and as a
+  retained topic.
+- **An evcc battery mode survives a restart**: the wanted mode, the settings
+  `normal` restores and the time of evcc's last command are kept in a file per
+  unit in the data directory (`evcc-batterymode-<sn>.json`). After a restart
+  `batterymode` shows the mode that is still active, `normal` restores the
+  unit's own settings, a repeated mode no longer replaces them, and
+  `EVCC_BATTERYMODE_TIMEOUT` runs on. If `EVCC_ENABLE` was switched off during a
+  mode, the next start returns the unit to its own settings. Without a data
+  directory the bridge restores them when it stops. **What to do:** in a
+  container, mount a volume and set `ZENDURE_DATA_DIR`; otherwise nothing. If
+  the update happens while a battery mode is active, the bridge refuses battery
+  modes with a warning until you set the unit's AC mode and limits once by hand
+  ([docs/evcc.md](docs/evcc.md#battery-modes)).
+- **A battery mode whose write had no answer is undone too**: the timeout and
+  `normal` restore the settings, `normal` also before the next report. If
+  `normal` itself has no answer, the bridge repeats it on its own, also with the
+  timeout off.
+- **`batterymode` can be `unknown`**: while a write had no answer, or while the
+  bridge starts without a stored state and finds a unit that looks like it is in
+  a mode. It used to say `normal` then. An automation that compares the value
+  has to expect it.
+- **`normal` leaves settings alone that the bridge did not write**, such as a
+  charge limit changed during `holddischarge`.
+- **A battery mode waits for the settings it overwrites**: it is refused with a
+  warning until the unit has reported them, because `normal` could not restore
+  them.
+
+## Changed
+
+- **Cloud mode says what its encryption does not cover**: the connection to the
+  cloud broker is encrypted, but its certificate does not prove whose it is, so
+  the bridge cannot check that it talks to Zendure. README, configuration
+  template, add-on documentation, the log warning (`cloud.tls_insecure`) and the
+  configuration page of the web UI now say so; they used to call the
+  certificate "non-standard". `CLOUD_TLS_VERIFY` works as before: `true` makes
+  the connection fail while the broker shows this certificate. **What to do:**
+  if you need the certainty, use `CONNECTION: local`.
+
 # Version 1.2.0 (2026-12-30)
 
 ## Added

@@ -1,4 +1,6 @@
 {
+  "cfg.brokerChecked": "broker certificate is checked",
+  "cfg.brokerUnchecked": "encrypted, broker not verified",
   "cfg.chargeActive": "Charge active power",
   "cfg.connection": "Connection",
   "cfg.debug": "Debug",

@@ -166,13 +166,13 @@ func (a *adapter) Config() []bridgeui.Tile {
 	conn := bridgeui.Tile{Label: "cfg.connection", Value: c.Connection}
 	switch {
 	case c.Connection == "cloud":
-		tls := "TLS ✗"
+		broker := a.t("cfg.brokerUnchecked")
 		if c.CloudTLSVerify {
-			tls = "TLS ✓"
+			broker = a.t("cfg.brokerChecked")
 		}
-		conn.Sub = a.t("cfg.tokenMissing") + " · " + tls
+		conn.Sub = a.t("cfg.tokenMissing") + " · " + broker
 		if c.CloudTokenSet {
-			conn.Sub = a.t("cfg.tokenSet") + " · " + tls
+			conn.Sub = a.t("cfg.tokenSet") + " · " + broker
 		}
 	case len(c.LocalDevices) == 0:
 		conn.Sub = a.t("cfg.noDevices")
