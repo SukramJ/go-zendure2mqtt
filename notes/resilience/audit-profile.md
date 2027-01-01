@@ -157,8 +157,8 @@ J delivery, L MQTT bridges. The other go-\*2mqtt bridges use the same numbers.
 
 | # | Slice (event, process) | Files | Catalogue topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Upgrade, downgrade or restore, with the files, options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/catalog/`, `zendure.yaml`, `internal/coordinator/migrate.go`, `internal/evccstore/`, `script/`, `addon/`, `Dockerfile` | A, B, J, L | |
-| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/zendure2mqtt/main.go`, `internal/coordinator/` | E, I, L | |
-| 3 | A unit or the cloud goes and comes back, at start or while running, with commands and evcc modes in between | `internal/zendure/`, `internal/coordinator/`, `internal/evcc/` | E, H, I | |
-| 4 | The bridge starts, stops, crashes or cannot write | `cmd/zendure2mqtt/main.go`, `internal/coordinator/evcc.go`, `internal/evccstore/`, `internal/diag/`, `script/`, `addon/` | C, D, I, J | |
-| 5 | Months of running, with units and packs that come and go and callbacks that wait | `internal/coordinator/`, `internal/process/`, `internal/state/`, `internal/web/` | F, G, H | |
+| 1 | Upgrade, downgrade or restore, with the files, options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/catalog/`, `zendure.yaml`, `internal/coordinator/migrate.go`, `internal/evccstore/`, `script/`, `addon/`, `Dockerfile` | A, B, J, L | 2027-01-01, 37f7c7f |
+| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/zendure2mqtt/main.go`, `internal/coordinator/` | E, I, L | 2027-01-01, 37f7c7f |
+| 3 | A unit or the cloud goes and comes back, at start or while running, with commands and evcc modes in between | `internal/zendure/`, `internal/coordinator/`, `internal/evcc/` | E, H, I | 2027-01-01, 37f7c7f |
+| 4 | The bridge starts, stops, crashes or cannot write | `cmd/zendure2mqtt/main.go`, `internal/coordinator/evcc.go`, `internal/evccstore/`, `internal/diag/`, `script/`, `addon/` | C, D, I, J | 2027-01-01, 37f7c7f |
+| 5 | Months of running, with units and packs that come and go and callbacks that wait | `internal/coordinator/`, `internal/process/`, `internal/state/`, `internal/web/` | F, G, H | 2027-01-01, 37f7c7f |
