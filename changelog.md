@@ -30,6 +30,8 @@
   one per poll; values that cannot be published while the broker is away are
   logged at debug only. A cloud session that keeps ending makes one
   diagnostic report an hour.
+- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
+  go-mqtt v1.10.1, go-ha-catalog v0.6.3.
 
 ## Fixed
 
