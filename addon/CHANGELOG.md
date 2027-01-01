@@ -5,7 +5,7 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
-## Unreleased
+## 1.4.0
 
 Switch on **Watchdog** on the add-on's page, so that Home Assistant starts the
 add-on again after a crash.
@@ -23,8 +23,9 @@ start does not see the pack.
 If you run two instances with names of their own (`mqtt_topic`), their MQTT
 client ids are now `zendure2mqtt-<name>`; broker rules by client id have to
 follow.
-- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
-  go-mqtt v1.10.1, go-ha-catalog v0.6.3.
+
+Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0, go-mqtt v1.10.1,
+go-ha-catalog v0.6.3.
 
 ## 1.3.0
 
