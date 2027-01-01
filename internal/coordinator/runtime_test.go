@@ -40,6 +40,15 @@ type fakeBroker struct {
 	subQoS map[string]mqtt.QoS
 	// wire is every publish, in order.
 	wire []wireRecord
+	// down refuses everything, as a client without a connection does.
+	down bool
+}
+
+// setDown takes the broker away or brings it back.
+func (b *fakeBroker) setDown(down bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.down = down
 }
 
 func newFakeBroker(retained map[string][]byte) *fakeBroker {
@@ -50,6 +59,10 @@ func newFakeBroker(retained map[string][]byte) *fakeBroker {
 
 func (b *fakeBroker) Publish(_ context.Context, topic string, payload []byte, qos mqtt.QoS, retain bool, _ ...mqtt.PublishOption) error {
 	b.mu.Lock()
+	if b.down {
+		b.mu.Unlock()
+		return mqtt.ErrNotConnected
+	}
 	b.wire = append(b.wire, wireRecord{
 		Topic:   topic,
 		Payload: append([]byte(nil), payload...),
@@ -69,6 +82,10 @@ func (b *fakeBroker) Publish(_ context.Context, topic string, payload []byte, qo
 
 func (b *fakeBroker) Subscribe(_ context.Context, filter string, qos mqtt.QoS, h mqtt.MessageHandler, _ ...mqtt.SubscribeOption) (mqtt.SubscribeResult, error) {
 	b.mu.Lock()
+	if b.down {
+		b.mu.Unlock()
+		return mqtt.SubscribeResult{}, mqtt.ErrNotConnected
+	}
 	b.subs[filter] = h
 	b.subQoS[filter] = qos
 	matching := make([]string, 0, len(b.retained))
@@ -454,8 +471,8 @@ func configPublishes(wire []wireRecord, skip int) int {
 //   - a config whose topic sits in this bridge's namespace but whose payload
 //     belongs to somebody else, which is why ownership is checked on the
 //     payload and not only on the topic;
-//   - a stale device document of a battery pack this unit no longer reports,
-//     which is the document-form orphan;
+//   - the device document of a battery pack this unit does not report: it may
+//     be missing for a while only, so the user decides;
 //   - a five-segment config and another writer's device document, neither of
 //     which is a form or a namespace this bridge publishes;
 //   - an already-empty retained topic, which the broker is clearing anyway.
@@ -516,8 +533,7 @@ func TestOrphanSweepRetractsOnlyThisDevicesOwnStaleConfigs(t *testing.T) {
 		retracted = append(retracted, rec.Topic)
 	}
 	sort.Strings(retracted)
-	want := []string{stalePack, ours}
-	sort.Strings(want)
+	want := []string{ours}
 	if strings.Join(retracted, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("sweep retracted %v, want exactly %v", retracted, want)
 	}

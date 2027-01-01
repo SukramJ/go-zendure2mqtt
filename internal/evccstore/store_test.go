@@ -60,6 +60,40 @@ func TestSaveAndLoad(t *testing.T) {
 	}
 }
 
+// A unit's own limit may be above what zendure.yaml lets a user set.
+func TestLoadTakesALimitAboveTheMaximum(t *testing.T) {
+	s := evccstore.New(t.TempDir())
+	want := evccstore.State{Wanted: evcc.ModeCharge, Restore: map[string]int{"outputLimit": 3000}}
+	if err := s.Save("SN1", want); err != nil {
+		t.Fatal(err)
+	}
+	if st, ok, err := s.Load("SN1", shipped(t)); err != nil || !ok || st.Restore["outputLimit"] != 3000 {
+		t.Errorf("Load = %+v, %v, %v", st, ok, err)
+	}
+}
+
+// What a killed save left is removed, a save in progress is not.
+func TestNewRemovesLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	old, fresh := filepath.Join(dir, ".evcc-batterymode-1.tmp"), filepath.Join(dir, ".evcc-batterymode-2.tmp")
+	for _, f := range []string{old, fresh} {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(old, before, before); err != nil {
+		t.Fatal(err)
+	}
+	evccstore.New(dir)
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the old file is still there")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("the fresh file is gone")
+	}
+}
+
 func TestLoadRefusesWhatItCannotActOn(t *testing.T) {
 	s := evccstore.New(t.TempDir())
 	for name, doc := range map[string]string{
@@ -72,7 +106,6 @@ func TestLoadRefusesWhatItCannotActOn(t *testing.T) {
 		"sent without restore": `{"version":1,"serial":"SN1","wanted":"normal","sent":["acMode"]}`,
 		"another property":     `{"version":1,"serial":"SN1","wanted":"charge","restore":{"inverseMaxPower":1}}`,
 		"another one sent":     `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":1},"sent":["inverseMaxPower"]}`,
-		"above the maximum":    `{"version":1,"serial":"SN1","wanted":"charge","restore":{"outputLimit":2401}}`,
 		"below the minimum":    `{"version":1,"serial":"SN1","wanted":"charge","restore":{"inputLimit":-1}}`,
 		"an unknown code":      `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":3}}`,
 		"text for a number":    `{"version":1,"serial":"SN1","wanted":"charge","restore":{"acMode":"1"}}`,

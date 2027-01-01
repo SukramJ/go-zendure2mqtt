@@ -4,8 +4,10 @@
 package local
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,7 +50,7 @@ func TestPollReportsReachability(t *testing.T) {
 	var flaky atomic.Bool
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if flaky.Load() {
-			_, _ = w.Write([]byte(`{"sn":"DOWN","properties":{}}`))
+			_, _ = w.Write([]byte(`{"sn":"DOWN","properties":{"electricLevel":1}}`))
 			return
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -145,4 +147,58 @@ func TestReportsSayWhenTheyWereRequested(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("read", start, rep.Requested)
+}
+
+// An address that now belongs to another device gives no values and gets no
+// write; both serials are named, once.
+func TestAnotherDeviceAtTheAddress(t *testing.T) {
+	var body atomic.Value
+	body.Store(`{"sn":"NEW","properties":{"electricLevel":55}}`)
+	var written atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			written.Add(1)
+		}
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	defer srv.Close()
+	var log bytes.Buffer
+	b := New([]DeviceConfig{{SN: "SN1", Host: strings.TrimPrefix(srv.URL, "http://")}}, 0, slog.New(slog.NewTextHandler(&log, nil)))
+	o := &observed{reachable: map[string][]bool{}}
+	b.Observe(o)
+	dev, readings := b.Devices()[0], 0
+	poll := func() { b.pollOnce(t.Context(), dev, func(source.Reading) { readings++ }) }
+	poll()
+	poll()
+	poll()
+	if readings != 0 || fmt.Sprint(o.reachable["SN1"]) != "[false false]" {
+		t.Errorf("%d readings, reachable %v", readings, o.reachable["SN1"])
+	}
+	if s := log.String(); strings.Count(s, "level=ERROR") != 1 || !strings.Contains(s, "NEW") || !strings.Contains(s, "SN1") {
+		t.Errorf("log: %s", s)
+	}
+	var wrong *WrongDeviceError
+	if err := b.Write(t.Context(), dev, map[string]any{"acMode": 1}); !errors.As(err, &wrong) || written.Load() != 0 {
+		t.Errorf("write: %v, %d requests", err, written.Load())
+	}
+	body.Store(`{"sn":" sn1 ","properties":{"electricLevel":55}}`)
+	poll()
+	if readings != 1 {
+		t.Error("the same serial in other letters is refused")
+	}
+	if err := b.Write(t.Context(), dev, map[string]any{"acMode": 1}); err != nil || written.Load() != 1 {
+		t.Errorf("write: %v, %d requests", err, written.Load())
+	}
+}
+
+// An answer without values is no answer.
+func TestAnAnswerWithoutValuesIsAMiss(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"sn":"SN1","properties":{}}`))
+	}))
+	defer srv.Close()
+	b := New([]DeviceConfig{{SN: "SN1", Host: strings.TrimPrefix(srv.URL, "http://")}}, 0, nil)
+	if _, err := b.Read(t.Context(), b.Devices()[0]); !errors.Is(err, ErrBadResponse) {
+		t.Errorf("err = %v", err)
+	}
 }

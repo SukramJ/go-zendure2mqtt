@@ -223,17 +223,18 @@ downstream — catalog, process, coordinator, hass, state/web — is transport-n
 
 ### Runtime wiring (`cmd/zendure2mqtt/main.go`, `run()`)
 Load config → load catalog (`zendure.yaml`) → `buildBackend` (local or cloud per
-`CONNECTION`) → connect the output MQTT (custom client + Lifecycle, LWT
+`CONNECTION`) → build the output MQTT (custom client + Lifecycle, LWT
 `<name>/connected=0`) → optional `hass.Discovery` and `state.Store` → coordinator +
 `publisher.Instance` (`<name>/info`, maintenance routes on the coordinator's command
-router) → `coordinator.Run` (+ optional `web` server, stats loop) in an errgroup; on
+router) → optional `web` server, the broker connect (retried) and `coordinator.Run` side by
+side in an errgroup: everything that needs the broker hangs on `PublishOnline`; on
 graceful shutdown (signal or maintenance restart, which cancels the same context)
 publish `<name>/connected=0`, then stop with exit 0.
 
 ### Coordinator (`internal/coordinator/`)
 Subscribes `<name>/set/+/+/+` (QoS 1), then drives the backend via an `onReading` callback →
 `publish()`: `process.Resolve(report, catalog, lang)` + synthetic `switchPoints` → update
-the optional `state.Store` → HA discovery (once per unique_id) → publish each point's state.
+the optional `state.Store` → HA discovery (once per unique_id; from everything the unit has reported so far, `reports.go`) → publish each point's state.
 Inbound `set`: the command router → `handleSet` → `applySet`: virtual switches first, else `catalog.ByTopic` →
 `decodeCommand` (select label → code in either language; numeric value un-scaled to raw) →
 `backend.Write`. Every successful write triggers `reReadSoon` (≈750 ms later: one-shot

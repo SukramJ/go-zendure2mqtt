@@ -38,7 +38,8 @@ func TestRunScriptSaysWhoMayOpenThePage(t *testing.T) {
 bashio::config() { local v="opt_$1"; printf '%s' "${!v}"; }
 bashio::config.has_value() { local v="opt_$1"; [ -n "${!v}" ]; }
 bashio::config.true() { local v="opt_$1"; [ "${!v}" = "true" ]; }
-bashio::services.available() { false; }
+bashio::services.available() { true; }
+bashio::services() { case "$2" in host) printf broker ;; port) printf 1883 ;; esac; }
 bashio::log.info() { :; }
 bashio::log.warning() { :; }
 `
@@ -100,6 +101,21 @@ func TestAddonOptionsAgree(t *testing.T) {
 	for k := range addon.Options {
 		if _, ok := addon.Schema[k]; !ok {
 			t.Errorf("option %q has no schema", k)
+		}
+	}
+}
+
+// TestNoExportHidesAnError: in `export X="$(…)"` the shell drops the exit code of
+// the command, so the add-on would start with an empty value when the Supervisor
+// does not answer.
+func TestNoExportHidesAnError(t *testing.T) {
+	script, err := os.ReadFile("../run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(script)) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "export ") && strings.Contains(line, "$(") {
+			t.Errorf("assign first, export after: %s", line)
 		}
 	}
 }

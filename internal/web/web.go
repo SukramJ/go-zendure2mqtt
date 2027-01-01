@@ -85,6 +85,8 @@ func New(cfg Config, backend Backend) *bridgeui.Server {
 		Translations: tr,
 		Reports:      cfg.Reports,
 		Onboarding:   cfg.Onboarding,
+		// A taken port costs the page, not the bridge.
+		RetryBind: true,
 	}, &adapter{b: backend, lang: cfg.Language, tr: tr})
 }
 

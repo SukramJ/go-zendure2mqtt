@@ -94,8 +94,8 @@ directory: `evcc-batterymode-<sn>.json` in `$ZENDURE_DATA_DIR` (the add-on:
 `/var/lib/go-zendure2mqtt/zendure2mqtt`. So `normal` finds the way back after a
 restart and after a write whose answer was lost. Such a write may have reached
 the unit: `batterymode` is `unknown` until it is confirmed. A `normal` is
-repeated until the unit confirms it, at most about a minute apart, whatever
-`EVCC_BATTERYMODE_TIMEOUT` says.
+repeated until the unit confirms it, at most about a minute apart and as soon as
+the unit or the cloud session is back, whatever `EVCC_BATTERYMODE_TIMEOUT` says.
 
 What confirms a write:
 
@@ -124,9 +124,9 @@ mode and limits afterwards, or delete the file before the start if you have
 already restored them.
 
 The file is used only if `zendure.yaml` has the values of the settings in it
-(the codes of a `value_map`, `min` to `max`); otherwise the log says
-`coordinator.evcc_state_unreadable`, and the bridge starts as without a file
-(below). If your unit runs with a limit above the shipped `max`, raise it there.
+(the codes of a `value_map`, at least `min`; above `max` is allowed, because the
+unit had it); otherwise the log says `coordinator.evcc_state_unreadable`, the file
+is kept as `.unreadable`, and the bridge starts as without one (below).
 
 **Settings the bridge did not write stay.** If you change the charge limit
 during `holddischarge`, which does not touch it, `normal` leaves your value. The
@@ -139,7 +139,12 @@ back to its earlier value, also when you changed it meanwhile.
 `coordinator.evcc_state_in_memory` or `coordinator.evcc_state_not_saved`), all
 of this lives in memory, and the bridge writes the unit's own settings back when
 it stops; in cloud mode it cannot wait for the report that shows them. After a crash or a power cut it does not know them. A container needs
-a volume and `ZENDURE_DATA_DIR`, or the file is lost with the container.
+a volume on `/data`, or the file is lost with the container.
+
+On a full disk the bridge removes an older file that says `normal` before it
+writes a mode, so that the next start does not take the mode's settings for the
+unit's own. If it can neither save the mode nor remove that file, it refuses the
+mode. `normal` is never refused for this.
 
 If there is no file and the unit already runs on settings one of the modes
 writes, the bridge cannot tell whose they are: `batterymode` is `unknown`, and

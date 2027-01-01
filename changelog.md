@@ -1,3 +1,66 @@
+# Unreleased
+
+## Changed
+
+- **The web page starts first**, before the broker, and says when the broker is
+  missing. A taken web port no longer ends the bridge: it logs the error and
+  tries again.
+- **Cloud mode logs in again** when the broker refuses the login, after five
+  failed connects in a row and once a day, at least five minutes apart; while
+  the account lists no unit, every five minutes. New
+  credentials, a new unit or a removed one took effect only after a restart.
+- **A unit that answers with another serial number is refused** in local mode: it
+  counts as not reachable, gets no write, and one error names both numbers. Its
+  values were published under the configured unit.
+- **A battery mode that can neither be saved nor the old file removed is
+  refused.** A crash could have made the mode's settings permanent.
+- A unit that is no longer configured or listed gets `online` false at the next
+  start. A battery pack that is missing for a day loses its values, and its device
+  is no longer removed from Home Assistant when a start does not see it.
+- At a start the retained `evcc` topics are cleared while `EVCC_ENABLE` is off.
+- An instance with a name of its own (`MQTT_TOPIC`) has the client id
+  `zendure2mqtt-<name>`, so that two instances do not end each other's connection.
+  Broker rules by client id have to follow.
+- The installer lays the new version out beside the running one and puts the old
+  one back when the new one does not start. It keeps the newest backup only, and
+  a `zendure.yaml` you changed for good, in `/etc/go-zendure2mqtt`.
+- The container image keeps its data in `/data` (`ZENDURE_DATA_DIR`). Mount a
+  volume there.
+- While a unit does not answer, the log holds one line for it and one an hour, not
+  one per poll; values that cannot be published while the broker is away are
+  logged at debug only. A cloud session that keeps ending makes one
+  diagnostic report an hour.
+- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
+  go-mqtt v1.10.1, go-ha-catalog v0.6.3.
+
+## Fixed
+
+- **A report with only some of a unit's values takes nothing away any more.** The
+  entities missing from it vanished from Home Assistant, and the charge and
+  discharge switches went off. A local answer without any value is a failed poll.
+- **A battery mode owed to a unit is ended as soon as the unit or the cloud
+  session is back**, not at the next turn of a timer.
+- A unit the cloud lists takes commands before it has reported for the first time,
+  and a battery mode held over the restart is followed from then on.
+- Commands that were accepted are carried out before the bridge stops, and
+  `connected` 0 is sent also right after a fault of the broker. Every step of the
+  stop has a time limit.
+- A battery mode file the bridge cannot use is kept as `.unreadable`. A limit of
+  the unit above the highest value of `zendure.yaml` is accepted back.
+- Subscriptions are made with the connection and tried again while the broker
+  refuses them; a search for old topics that the connection interrupted is
+  repeated. One unit that hangs no longer holds up the others.
+- An item without a value is cleared once, not at every poll.
+- The add-on starts with the device list of the last start when `/data` is full.
+- **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
+  empty and the service is not there yet, as after a power cut. It used to go on
+  with `core-mosquitto` and no login until somebody restarted it.
+- **The bridge waits for the broker at start**: a broker that is not ready yet,
+  as after a power cut, is tried again after 1 s at first and at most every
+  30 s later. The bridge used to end after one attempt, and the add-on could
+  stay stopped. An `MQTT_SERVER` that cannot be used still ends the start, and
+  a stop while it waits is a normal stop.
+
 # Version 1.3.0 (2026-12-30)
 
 ## Fixed

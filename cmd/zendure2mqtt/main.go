@@ -70,9 +70,54 @@ func main() {
 	logger := slog.New(capture)
 	slog.SetDefault(logger)
 
-	if err := run(*configPath, *catalogPath, logger, level, capture); err != nil {
+	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err := run(ctx, *configPath, *catalogPath, logger, level, capture)
+	stopSignals()
+	if fatalErr(err) {
 		logger.Error("zendure2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
+	}
+}
+
+// fatalErr reports whether err is a failure rather than the normal outcome of
+// a cancelled run: a stop during the start surfaces as context.Canceled, and
+// exit 1 for it would make systemd record a clean stop as a failure.
+func fatalErr(err error) bool {
+	return err != nil && !errors.Is(err, context.Canceled)
+}
+
+// mqttStarter is the subset of [*mqtt.Lifecycle] startMQTT drives.
+type mqttStarter interface {
+	Start(ctx context.Context) error
+}
+
+// startMQTT retries the first broker connect with bounded backoff: a broker
+// that is still booting next to this daemon, as after a power cut, is not a
+// configuration error. Lifecycle.Start makes one attempt and reconnects only
+// after a first success. A broker URL nothing can dial is returned at once.
+//
+// firstFailure sees the first failed attempt.
+func startMQTT(ctx context.Context, lc mqttStarter, backoff, maxBackoff time.Duration, logger *slog.Logger, firstFailure func(error)) error {
+	for first := true; ; first = false {
+		err := lc.Start(ctx)
+		if err == nil || errors.Is(err, mqtt.ErrBadBrokerURL) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if first {
+			firstFailure(err)
+		}
+		logger.Warn("zendure2mqtt.mqtt_start_retry",
+			slog.String("err", err.Error()),
+			slog.Duration("retry_in", backoff))
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, maxBackoff)
 	}
 }
 
@@ -82,9 +127,12 @@ func main() {
 // systemd unit of script/install.sh, with Restart=always, sets it.
 const supervisedEnv = config.EnvPrefix + "SUPERVISED"
 
-// run wires dependencies and blocks until the context is cancelled
-// (SIGINT/SIGTERM, or the maintenance restart) or a component fails.
-func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
+// run wires dependencies and blocks until ctx is cancelled (SIGINT/SIGTERM), the
+// maintenance restart ends it or a component fails.
+//
+// The web page and the backend start first and the broker connects beside them,
+// so a missing broker is something the page can say.
+func run(ctx context.Context, configPath, catalogPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
 	logger.Info("zendure2mqtt.boot", slog.String("build", version.String()))
 
 	var cfgRef atomic.Pointer[config.Config]
@@ -123,12 +171,10 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	logger.Info("zendure2mqtt.catalog_loaded",
 		slog.String("path", catalogPath), slog.Int("entries", len(cat.Entries())))
 
-	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stopSignals()
 	// The graceful shutdown path, reachable from a signal and from the
 	// maintenance restart alike: cancelling it ends the errgroup, which
 	// publishes `<name>/connected` 0 below and returns nil — exit 0.
-	ctx, cancel := context.WithCancel(sigCtx)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	// --- Backend (local HTTP polling or cloud) ---
@@ -199,18 +245,6 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	// subscribe path would only delay resubscription after a reconnect.
 	haLink.wire(hagomqtt.Split(breaker, mqttClient))
 
-	step = startup.Step(diag.StepMQTT)
-	err = lifecycle.Start(ctx)
-	step.End(err)
-	if err != nil {
-		return fmt.Errorf("mqtt: %w", err)
-	}
-	defer func() {
-		stopCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
-		defer stop()
-		_ = lifecycle.Stop(stopCtx)
-	}()
-
 	// --- State plane ---
 	//
 	// Both QoS fields, the payload encoding and the command-collision filter
@@ -267,6 +301,7 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	})
 
 	// --- mqtt-smarthome instance: <name>/info and <name>/maintenance/… ---
+	deviceReports := &bridgeui.DeviceReports{Store: reports, Onboarding: coord.Onboarding(), Logger: logger}
 	instance := publisher.NewInstance(hagomqtt.Split(breaker, mqttClient), publisher.InstanceConfig{
 		Layout:  topics,
 		Name:    "go-zendure2mqtt",
@@ -281,31 +316,20 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		Supervised:          publisher.DetectSupervised(supervisedEnv),
 		Shutdown:            cancel,
 		StatsInterval:       publisher.StatsInterval(cfg.StatsIntervalSeconds()),
-		Commands: map[string]publisher.MaintenanceHandler{
-			"report": reportCommand(ctx, &bridgeui.DeviceReports{Store: reports, Onboarding: coord.Onboarding(), Logger: logger}),
-		},
-		Logger: logger,
+		Commands:            map[string]publisher.MaintenanceHandler{"report": reportCommand(ctx, deviceReports)},
+		Logger:              logger,
 	})
 	if err := instance.Register(coord.Commands()); err != nil {
 		return fmt.Errorf("mqtt: maintenance routes: %w", err)
 	}
 
-	announceInfo := func(cctx context.Context) {
+	// Registered before the first connect, so that one announces too.
+	lifecycle.OnConnect(func(cctx context.Context) {
+		coord.PublishOnline(cctx)
 		if err := instance.AnnounceInfo(cctx); err != nil {
 			logger.Warn("zendure2mqtt.info_failed", slog.String("err", err.Error()))
 		}
-	}
-	lifecycle.OnConnect(func(cctx context.Context) {
-		coord.PublishOnline(cctx)
-		announceInfo(cctx)
 	})
-	// The first connect may have happened before the hook was registered;
-	// coord.Run announces the rest of that connect itself.
-	if mqttClient.IsConnected() {
-		announceInfo(ctx)
-	}
-
-	startup.Finish(nil)
 
 	logger.Info("zendure2mqtt.starting",
 		slog.String("connection", cfg.Connection), slog.String("mqtt", cfg.MQTTServer),
@@ -313,16 +337,6 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		slog.String("name", cfg.MQTTTopic), slog.Bool("maintenance", instance.Maintenance()))
 
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return coord.Run(gctx) })
-	go func() { _ = instance.RunStats(gctx) }() // ErrStatsOff when disabled; never fatal
-	if instance.Maintenance() {
-		go func() {
-			_ = heads.Run(gctx, func(pctx context.Context, body []byte) error {
-				return instance.PublishMaintenance(pctx, body, "report")
-			})
-		}()
-	}
-
 	if cfg.WebEnable {
 		srv := web.New(web.Config{
 			Bind:     cfg.WebBind,
@@ -341,6 +355,30 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 		g.Go(func() error { return srv.Run(gctx) })
 	}
 
+	// The first failure ends the start report, the retries go on: a broker
+	// that never answers leaves a report that says why.
+	step = startup.Step(diag.StepMQTT)
+	g.Go(func() error {
+		err := startMQTT(gctx, lifecycle, time.Second, 30*time.Second, logger, func(err error) {
+			step.End(err)
+			startup.Finish(err)
+		})
+		step.End(err)
+		if err != nil {
+			return fmt.Errorf("mqtt: %w", err)
+		}
+		startup.Finish(nil)
+		go func() { _ = instance.RunStats(gctx) }() // ErrStatsOff when disabled; never fatal
+		if instance.Maintenance() {
+			go func() {
+				_ = heads.Run(gctx, func(pctx context.Context, body []byte) error {
+					return instance.PublishMaintenance(pctx, body, "report")
+				})
+			}()
+		}
+		return nil
+	})
+	g.Go(func() error { return coord.Run(gctx) })
 	err = g.Wait()
 
 	// Drain a birth-triggered config replay before announcing offline, so a
@@ -348,12 +386,43 @@ func run(configPath, catalogPath string, logger *slog.Logger, level *slog.LevelV
 	// marker.
 	haRuntime.Close()
 
-	// Graceful shutdown: explicitly write `<name>/connected` 0 (the LWT only
-	// fires on an ungraceful disconnect) before the deferred MQTT stop.
-	offCtx, offCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	coord.PublishOffline(offCtx)
-	offCancel()
+	// A clean disconnect suppresses the Last Will, so `<name>/connected` 0 is
+	// written here — past an open breaker, which would keep back just this
+	// message. All of it is bounded together: a broker that hangs must not
+	// make the stop longer than systemd and Docker wait.
+	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer stop()
+	if mqttClient.IsConnected() {
+		breaker.Reset()
+		coord.PublishOffline(stopCtx)
+	}
+	_ = lifecycle.Stop(stopCtx)
+	waitFor(stopCtx, deviceReports.Wait)
 	return err
+}
+
+// waitFor runs wait, but no longer than ctx lasts.
+func waitFor(ctx context.Context, wait func()) {
+	done := make(chan struct{})
+	go func() {
+		wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// clientID is the MQTT client id. A broker ends the older one of two
+// connections with the same id, so an instance with a name of its own carries
+// it; the one with the default name keeps the id of earlier releases, which a
+// broker's rules may name.
+func clientID(cfg *config.Config) string {
+	if cfg.MQTTTopic == config.TopicRoot {
+		return config.MQTTClientID
+	}
+	return config.MQTTClientID + "-" + strings.ReplaceAll(cfg.MQTTTopic, "/", "-")
 }
 
 // buildBackend constructs the transport backend selected by CONNECTION. The
@@ -395,7 +464,7 @@ func outputBrokerConfig(cfg *config.Config, will *mqtt.Will, logger *slog.Logger
 	}
 	return mqtt.TCPConfig{
 		BrokerURL:  cfg.MQTTBrokerURL(),
-		ClientID:   config.MQTTClientID,
+		ClientID:   clientID(cfg),
 		Username:   cfg.MQTTLogin,
 		Password:   cfg.MQTTPassword,
 		TLSConfig:  tlsConfig,
@@ -548,15 +617,8 @@ func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.P
 		Logger:      logger,
 	}
 	reports, err := diagreport.Open(opts)
-	if err == nil {
-		return reports
-	}
-	logger.Warn("diagreport.open", slog.String("err", err.Error()),
-		slog.String("note", "diagnostic reports are kept in memory only"))
-	opts.Dir = ""
-	reports, err = diagreport.Open(opts)
 	if err != nil {
-		// Open fails only on its directory; without one it cannot.
+		// Open fails only on options a program gets wrong.
 		panic("diagreport: " + err.Error())
 	}
 	return reports

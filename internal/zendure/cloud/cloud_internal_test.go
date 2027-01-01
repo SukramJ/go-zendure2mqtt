@@ -228,10 +228,10 @@ func TestCloudReportsReachability(t *testing.T) {
 	}
 	b.Observe(o)
 
-	b.sessionUp(true)
+	b.sessionUp(true, nil)
 	b.handleMessage(&mqtt.Message{Topic: "iot/pk/dev1/properties/report", Payload: []byte(`{}`)})
-	b.sessionUp(false)
-	b.sessionUp(true)
+	b.sessionUp(false, nil)
+	b.sessionUp(true, nil)
 
 	want := "SN1=true SN2=true upstream=true SN1=true upstream=false SN1=true SN2=true upstream=true"
 	if got := strings.Join(o.events, " "); got != want {
