@@ -70,7 +70,7 @@ points, the documentation does not state it yet and this decision counts.
 | Needs | If it is gone at start | If it goes while running | Code |
 | --- | --- | --- | --- |
 | Valid configuration, catalogue, CA file | the process ends with exit 1; no unit or no token: it starts and waits idle | read at start only | `cmd/zendure2mqtt/main.go` |
-| MQTT broker | one attempt, then the process ends with exit 1 | go-mqtt reconnects; then `connected`, `info`, documents, reachability and status items go out again | `cmd/zendure2mqtt/main.go`, `PublishOnline` |
+| MQTT broker | tried again after 1 s at first, at most every 30 s later; the web page is not there until then | go-mqtt reconnects; then `connected`, `info`, documents, reachability and status items go out again | `cmd/zendure2mqtt/main.go`, `PublishOnline` |
 | Unit, local mode | not waited for; asked every `REFRESH` seconds (15) | `online` is false from the second failed poll in a row; `connected` is 1 when no unit answers | `internal/zendure/local` |
 | Zendure cloud | the login is tried again with a growing wait, 5 min at most | the session is tried again after 1 s, growing to 30 s; `connected` is 1. Login and list of units are read once, at the start | `loginWithRetry`, `connectLoop` |
 | Home Assistant | nothing waits for it | its birth message sends the documents again | `watchBirth` |
@@ -123,7 +123,7 @@ runs for hours. How a real unit behaves between two modes is not verified
 | `test` job: `TestSaveAndLoad`, `TestLoadRefusesWhatItCannotActOn` | the mode file; broken, foreign and newer files are refused | a full disk, a power cut |
 | `test` job: `TestHomeAssistantIdentitiesSurviveTheConventionMove`, `TestLegacyConfigsAreRetractedBeforeTheDocument` | ids over the change of 0.10.0, the order of the change of 0.8.0 | a stop between the two steps; the way back |
 | `test` job: `TestMigrationSweepClearsOnlyThisInstancesOldTopics` | old topics go, those of others stay, twice | a unit that is no longer configured |
-| `test` job: `TestDeviceDocumentsAreRepublishedAfterABrokerLostItsStore`, `TestReconnectPublishesTheCurrentOnlineNotTheCachedOne` | documents and `online` after a reconnect | a broker that is missing at start |
+| `test` job: `TestDeviceDocumentsAreRepublishedAfterABrokerLostItsStore`, `TestReconnectPublishesTheCurrentOnlineNotTheCachedOne` | documents and `online` after a reconnect | a broker that is missing at start: `TestStartWaitsForTheBroker` |
 | `test` job: `TestPollReportsReachability`, `TestCloudReportsReachability` | when a unit counts as reachable | a cloud login that is no longer valid |
 | `test` job: `TestUnitNamesTheCatalogAndAPlaceForTheReports`, `TestUnitIsStartedAgain`, `TestAddonOptionsAgree` | lines of the unit, options of the add-on | a run of the installer over an older one |
 | `lint`, `security`, `coverage`, `fuzz-smoke`, `build` jobs, weekly `macos` | static checks, known vulnerabilities, licences, secrets, 10 s of fuzzing for `internal/process`, the build | behaviour in an outage |
