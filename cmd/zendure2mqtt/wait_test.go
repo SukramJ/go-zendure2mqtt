@@ -4,13 +4,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -43,7 +43,9 @@ func TestStartWaitsForTheBroker(t *testing.T) {
 	path := write("config.yaml", "LOCAL_DEVICES: [{SN: SNTEST, HOST: 127.0.0.1}]\n"+fmt.Sprintf("MQTT_SERVER: 127.0.0.1\nMQTT_PORT: %s\n", port))
 	capture := diagreport.NewCapture(slog.DiscardHandler, diagreport.CaptureOptions{Redactor: diagreport.NewRedactor()})
 	done := make(chan error, 1)
-	go func() { done <- run(path, "../../zendure.yaml", slog.New(capture), new(slog.LevelVar), capture) }()
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go func() { done <- run(ctx, path, "../../zendure.yaml", slog.New(capture), new(slog.LevelVar), capture) }()
 
 	select {
 	case err := <-done:
@@ -62,13 +64,7 @@ func TestStartWaitsForTheBroker(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	self, err := os.FindProcess(os.Getpid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := self.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
+	stop()
 	select {
 	case err := <-done:
 		if fatalErr(err) {

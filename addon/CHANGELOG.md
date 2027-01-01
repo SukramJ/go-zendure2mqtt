@@ -5,6 +5,25 @@ tracks the project release; see the project
 [changelog.md](https://github.com/SukramJ/go-zendure2mqtt/blob/main/changelog.md)
 for the full daemon details.
 
+## Unreleased
+
+Switch on **Watchdog** on the add-on's page, so that Home Assistant starts the
+add-on again after a crash.
+
+The web page is there before the MQTT broker and says when the broker is
+missing. Cloud mode logs in again by itself when the credentials or the units of
+the account change. In local mode a unit that answers with another serial number
+is refused; the log names both numbers.
+
+A report with only some values no longer removes entities or switches the charge
+and discharge switches off. A unit you removed becomes unavailable and keeps its
+history until you delete it; a battery pack's device is no longer removed when a
+start does not see the pack.
+
+If you run two instances with names of their own (`mqtt_topic`), their MQTT
+client ids are now `zendure2mqtt-<name>`; broker rules by client id have to
+follow.
+
 ## 1.3.0
 
 Update while evcc holds no battery mode. Otherwise the add-on refuses battery

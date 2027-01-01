@@ -27,10 +27,11 @@ v1.3.0 plus the step to go-bridgeui v0.12.0.
 | State | Where it is kept | Written when | Can it be recreated | Version mark | Code |
 | --- | --- | --- | --- | --- | --- |
 | Configuration, units, cloud token | add-on: options of the Supervisor, passed as environment and as `/data/config.yaml`; service: `/etc/go-zendure2mqtt/config.yaml`; container: under `/config` | add-on: on each start; else by the user or the first run of the installer | by the user | none | `script/run.sh`, `script/install.sh`, `internal/config` |
-| evcc battery mode and the unit's own settings | `evcc-batterymode-<sn>.json` (0600) in the data directory: `ZENDURE_DATA_DIR` (add-on: `/data`), else `$XDG_STATE_HOME/zendure2mqtt` (service: under `/var/lib/go-zendure2mqtt`), else memory | before the bridge writes a mode: temporary file, sync, rename | no | `"version": 1` | `internal/evccstore/store.go` |
+| evcc battery mode and the unit's own settings | `evcc-batterymode-<sn>.json` (0600) in the data directory: `ZENDURE_DATA_DIR` (add-on: `/data`), else `$XDG_STATE_HOME/zendure2mqtt` (service: under `/var/lib/go-zendure2mqtt`), else memory | before the bridge writes a mode: temporary file, sync, rename, directory sync | no | `"version": 1` | `internal/evccstore/store.go` |
 | Catalogue `zendure.yaml` | beside the program (service: `/opt/go-zendure2mqtt`) | with a release; the user may change it | from the release; own changes by the user | none | `internal/catalog`, `script/install.sh` |
+| What each unit and pack has reported | memory | with each report | by the unit's next reports | none | `internal/coordinator/reports.go` |
 | Diagnostic reports | `diagreports` in the data directory, else memory | when a report is kept | no | `diagreport/v1` | `diag.Dir` |
-| Cloud login and list of units | memory | at the login on each start | by a new login | none | `internal/zendure/cloud` |
+| Cloud login and list of units | memory | at the login on each start, once a day, after a refused connect and after five failed ones | by a new login | none | `internal/zendure/cloud` |
 | Discovery documents, status items, `connected`, `info`, `maintenance/…` | broker, retained | on a change and after every connect | yes, from the unit | ids with the identity root | `internal/hass`, `internal/coordinator` |
 
 ## Supported upgrades
@@ -70,18 +71,20 @@ points, the documentation does not state it yet and this decision counts.
 | Needs | If it is gone at start | If it goes while running | Code |
 | --- | --- | --- | --- |
 | Valid configuration, catalogue, CA file | the process ends with exit 1; no unit or no token: it starts and waits idle | read at start only | `cmd/zendure2mqtt/main.go` |
-| MQTT broker | tried again after 1 s at first, at most every 30 s later; the web page is not there until then | go-mqtt reconnects; then `connected`, `info`, documents, reachability and status items go out again | `cmd/zendure2mqtt/main.go`, `PublishOnline` |
-| Unit, local mode | not waited for; asked every `REFRESH` seconds (15) | `online` is false from the second failed poll in a row; `connected` is 1 when no unit answers | `internal/zendure/local` |
-| Zendure cloud | the login is tried again with a growing wait, 5 min at most | the session is tried again after 1 s, growing to 30 s; `connected` is 1. Login and list of units are read once, at the start | `loginWithRetry`, `connectLoop` |
+| MQTT broker | tried again after 1 s at first, at most every 30 s later; the web page and the polls run meanwhile | go-mqtt reconnects; then `connected`, `info`, documents, reachability and status items go out again | `cmd/zendure2mqtt/main.go`, `PublishOnline` |
+| Unit, local mode | not waited for; asked every `REFRESH` seconds (15) | `online` is false from the second failed poll in a row; `connected` is 1 when no unit answers. An answer with another serial number or without values is a failed poll | `internal/zendure/local` |
+| Zendure cloud | the login is tried again with a growing wait, 5 min at most | the session is tried again after 1 s, growing to 30 s; `connected` is 1. A new login follows a refused connect, five failed ones and every day, at least 5 min apart; one that fails changes nothing | `loginWithRetry`, `connectLoop` |
 | Home Assistant | nothing waits for it | its birth message sends the documents again | `watchBirth` |
 | evcc | nothing waits for it | the mode stays, unless `EVCC_BATTERYMODE_TIMEOUT` is set (default 0, off) | `runEVCCFallback` |
-| Data directory | the mode is kept in memory and given back at a stop | the same, and the write is tried again | `persistEVCC`, `stopEVCC` |
-| Free web port | the web server's error ends the process | does not apply | `internal/web` |
+| Data directory | the mode is kept in memory and given back at a stop | the same, and the write is tried again; a mode is refused when an old file that says `normal` can neither be replaced nor removed | `persistEVCC`, `stopEVCC` |
+| Free web port | logged as an error, tried again with a growing pause up to 30 s; the bridge goes on | does not apply | `internal/web` |
 | Supervisor, systemd or Docker | the add-on manifest names no watchdog; systemd: `Restart=always` after 5 s; the image has no health check | the same | `addon/config.yaml`, `script/install.sh`, `Dockerfile` |
 
-On a stop the commands end (5 s) and a mode without a file is given back (3 s);
-then `connected` 0 goes out (2 s) and the broker connection ends (3 s). Each
-time is a limit. systemd waits 10 s; the time the Supervisor allows is not stated.
+On a stop the accepted commands are carried out (3 s) and a mode without a file
+is given back (3 s); then `connected` 0 goes out and the broker connection ends
+(3 s together). Each time is a limit; in cloud mode the end of the session adds up
+to 3 s. systemd waits 20 s; the time the Supervisor
+allows is not stated.
 
 The add-on runs without a `USER` line; `/ssl` and `/share` are read only. The
 container runs as `nonroot`, the service as its own user.
@@ -107,8 +110,9 @@ container runs as `nonroot`, the service as its own user.
 | Packs | 16 per unit | `internal/process/limit.go` |
 | Length of names and values | 128 and 4096 bytes | `internal/process/limit.go` |
 | Mode files | one per unit | `internal/evccstore/store.go` |
-| Retained topics of units that are gone | not stated | |
-| `/opt/go-zendure2mqtt.bak.<time>`, one per installer run | not stated | `script/install.sh` |
+| Retained topics of units that are gone | they stay, with `online` false, until the user clears them | `README.md` |
+| `/opt/go-zendure2mqtt.bak.<time>` | the newest one | `script/install.sh` |
+| `zendure.kept.<time>.yaml` | one per list the user changed | `script/install.sh` |
 | Reports | 20 per kind | go-bridgeui |
 
 ## Checks that already run
@@ -124,8 +128,12 @@ runs for hours. How a real unit behaves between two modes is not verified
 | `test` job: `TestHomeAssistantIdentitiesSurviveTheConventionMove`, `TestLegacyConfigsAreRetractedBeforeTheDocument` | ids over the change of 0.10.0, the order of the change of 0.8.0 | a stop between the two steps; the way back |
 | `test` job: `TestMigrationSweepClearsOnlyThisInstancesOldTopics` | old topics go, those of others stay, twice | a unit that is no longer configured |
 | `test` job: `TestDeviceDocumentsAreRepublishedAfterABrokerLostItsStore`, `TestReconnectPublishesTheCurrentOnlineNotTheCachedOne` | documents and `online` after a reconnect | a broker that is missing at start: `TestStartWaitsForTheBroker` |
-| `test` job: `TestPollReportsReachability`, `TestCloudReportsReachability` | when a unit counts as reachable | a cloud login that is no longer valid |
+| `test` job: `TestPollReportsReachability`, `TestCloudReportsReachability` | when a unit counts as reachable | |
 | `test` job: `TestUnitNamesTheCatalogAndAPlaceForTheReports`, `TestUnitIsStartedAgain`, `TestAddonOptionsAgree` | lines of the unit, options of the add-on | a run of the installer over an older one |
+| `test` job: `internal/coordinator/resilience_test.go` | small reports, units and packs that are gone, an unsaved mode, interrupted searches, commands at a stop | a real unit |
+| `test` job: `internal/zendure/cloud/relogin_test.go`, `TestAnotherDeviceAtTheAddress` | new logins, refused subscriptions, another unit at the address | the real cloud |
+| `test` job: `cmd/zendure2mqtt/run_test.go` | the whole daemon without a broker, with a taken web port | |
+| `test` job: `script/installcheck` | an update that runs out of space, does not start or is ended, with stubs for systemd; the add-on's device list on a full disk | a real systemd, a real Supervisor |
 | `lint`, `security`, `coverage`, `fuzz-smoke`, `build` jobs, weekly `macos` | static checks, known vulnerabilities, licences, secrets, 10 s of fuzzing for `internal/process`, the build | behaviour in an outage |
 
 ## Accepted by decision
@@ -135,6 +143,9 @@ runs for hours. How a real unit behaves between two modes is not verified
 | A change of `MQTT_TOPIC` gives new ids | `README.md` |
 | In cloud mode a late report can confirm a mode too early | `docs/evcc.md` |
 | In cloud mode `online` means that the cloud lists the unit | `README.md` |
+| The discovery documents stay when `HASS_ENABLE` is switched off, and the topics when `MQTT_TOPIC` changes | `README.md` |
+| Without a data directory a battery mode is carried out all the same | `docs/evcc.md` |
+| On a full disk a container's page and commands go on, and only reports and the mode file are missing | this page |
 | A setting the mode wrote goes back to its earlier value, also over a change by hand | `docs/evcc.md` |
 
 ## Slices

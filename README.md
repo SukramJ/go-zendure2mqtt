@@ -64,6 +64,41 @@ Or install the **Home Assistant add-on**: Settings → Apps → Install app →
 ⋮ → Repositories → add `https://github.com/SukramJ/go-zendure2mqtt` (formerly
 Settings → Add-ons → Add-on Store), then install **go-zendure2mqtt**. See [addon/DOCS.md](addon/DOCS.md).
 
+### Linux service
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/SukramJ/go-zendure2mqtt/main/script/install.sh | sudo bash
+```
+
+To update, run the same command again. The new version is laid out beside the
+running one and put in place at the end; when it does not start, the installer
+puts the version before it back. That version stays in
+`/opt/go-zendure2mqtt.bak.<time>`; older ones are removed.
+`/etc/go-zendure2mqtt/config.yaml` is never touched.
+
+The new version uses its own `zendure.yaml`. If you changed yours in
+`/opt/go-zendure2mqtt`, the installer keeps it for good as
+`/etc/go-zendure2mqtt/zendure.kept.<time>.yaml` and says so: carry your changes
+over to the new file.
+
+To go back to an older release, name it: `… | sudo bash -s -- 1.3.0`. Keep a
+copy of `config.yaml` from before the update for that: an older release refuses
+or ignores options it does not know. Send evcc's `normal` before you go back to
+1.2.0 or older: those releases do not know the file with the unit's own settings.
+
+### Docker
+
+```bash
+docker run -d --restart unless-stopped --name zendure2mqtt \
+  -v /path/to/your/config:/config:ro \
+  -v zendure2mqtt-data:/data \
+  ghcr.io/sukramj/go-zendure2mqtt:latest
+```
+
+The configuration is `zendure2mqtt/config.yaml` in the first directory. The
+volume keeps the way back from an evcc battery mode and the diagnostic reports
+when the container is made anew.
+
 ## Transports
 
 | | Local (`connection: local`) | Cloud (`connection: cloud`) |
@@ -85,6 +120,13 @@ Settings → Add-ons → Add-on Store), then install **go-zendure2mqtt**. See [a
 > `CLOUD_TLS_VERIFY: true` the bridge insists on a certificate it can check, and
 > the connection fails for as long as the broker shows this one. If you need the
 > certainty, use local mode.
+
+When the broker refuses the login, after five failed connects in a row and once
+a day (every five minutes while the account lists no unit) the bridge logs in
+again and takes over what has changed: the credentials
+and the list of units. In local mode a unit that answers with another serial
+number than the one in `LOCAL_DEVICES` counts as not reachable, and nothing is
+written to it; the log names both numbers.
 
 ## Diagnostic CLI
 
@@ -222,6 +264,21 @@ mosquitto_pub -t zendure/set/SF2400AC0012345/config/input_limit -m '{"val": 1200
 `name` (`go-zendure2mqtt`), `version`, `spec` (`2.0`), `go`, `host`, `pid`,
 `started`, `maintenance`, plus `commit`, `build_date` and `connection`.
 
+### Units that are gone
+
+A unit you remove from `LOCAL_DEVICES` or from the Zendure account gets
+`<name>/status/<sn>/online` false. Its values, entities and their history stay
+until you delete the device. That removes its entities and its discovery
+document; its status topics stay on the broker until you clear them. A battery
+pack that is missing for a day while the unit reports others loses its values;
+its device stays too. While the bridge runs, a device you delete can come back
+when Home Assistant or the broker restarts: restart the bridge first.
+
+At a start the bridge clears the `evcc` topics while `EVCC_ENABLE` is off. Two
+things it leaves, for you to clear on the broker (an empty retained message):
+the topics under a former `MQTT_TOPIC`, and the discovery documents
+`homeassistant/device/<node-id>/config` after `HASS_ENABLE` was switched off.
+
 ### Upgrading from 0.9.x
 
 This is a clean break: no compatibility switch publishes the old topics.
@@ -358,7 +415,7 @@ The newest 20 reports per kind are kept in `$ZENDURE_DATA_DIR/diagreports`
 `/var/lib/go-zendure2mqtt/zendure2mqtt/diagreports`), else
 `$XDG_STATE_HOME/zendure2mqtt/diagreports` or
 `~/.local/state/zendure2mqtt/diagreports`; without a writable directory they
-stay in memory. In a container, mount a volume and set `ZENDURE_DATA_DIR`.
+stay in memory. In the container image it is `/data`; mount a volume there.
 With `EVCC_ENABLE` the same data directory keeps the evcc battery mode over a
 restart ([docs/evcc.md](docs/evcc.md#battery-modes)).
 

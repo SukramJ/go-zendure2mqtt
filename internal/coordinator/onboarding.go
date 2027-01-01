@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/SukramJ/go-bridgeui/diagreport"
@@ -202,7 +203,11 @@ func (o *Onboarding) Watch(_ context.Context, device string, rec *diagreport.Rec
 		last[k] = v
 		baseline = append(baseline, diagreport.Attr{Key: k, Value: v})
 	}
+	// The poll and the read after a command report at the same time.
+	var mu sync.Mutex
 	stop := o.c.diag.watch(device, func(points []process.Point) {
+		mu.Lock()
+		defer mu.Unlock()
 		for _, p := range points {
 			k, v := pointKey(p, packs), fmt.Sprint(p.Value)
 			if prev, seen := last[k]; !seen || prev != v {

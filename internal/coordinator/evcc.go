@@ -6,11 +6,13 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sukramj.dev/go-hamqtt/publisher"
@@ -43,23 +45,29 @@ import (
 // restart goes on where the bridge stopped, the timeout included. Without a
 // file the bridge restores the settings when it stops.
 
-// evccPlane is the per-unit battery-mode state. Every mode change runs under
-// mu, so two commands for one unit can never interleave their writes.
+// evccPlane is the per-unit battery-mode state.
 type evccPlane struct {
+	// mu guards units, not what is in them; see evccUnit.mu.
 	mu    sync.Mutex
 	units map[string]*evccUnit
 	now   func() time.Time
+	// stopping refuses a new mode: [Coordinator.stopEVCC] would not see it.
+	stopping atomic.Bool
 
 	// written is when the last write to a unit was over, by serial: answered, or
 	// given up on: the bridge waits no longer for it. In memory only, no request is
 	// older than the process. It has a lock of its own, because a mode writes
-	// under mu.
+	// under evccUnit.mu.
 	writtenMu sync.Mutex
 	written   map[string]time.Time
 }
 
 // evccUnit is one unit's profile state.
 type evccUnit struct {
+	// mu guards the rest. Every mode change runs under it, its write included,
+	// so two commands for one unit can never interleave their writes. Another
+	// unit is not held up by one that does not answer.
+	mu sync.Mutex
 	// props merges the profile's properties of every report, so a cloud
 	// report that carries only the changed ones still leaves the full picture.
 	// A property whose last write is not confirmed is missing until a report
@@ -131,21 +139,27 @@ func (c *Coordinator) inOrder(sn string, report *model.Report) *model.Report {
 	return &out
 }
 
-// evccUnit returns sn's state, read from its file the first time. Callers
-// hold evccPlane.mu.
+// evccUnit returns sn's state, read from its file the first time.
 func (c *Coordinator) evccUnit(sn string) *evccUnit {
+	c.evcc.mu.Lock()
+	defer c.evcc.mu.Unlock()
 	u, ok := c.evcc.units[sn]
 	if ok {
 		return u
 	}
 	u = &evccUnit{props: map[string]any{}, wanted: evcc.ModeNormal, applied: evcc.ModeNormal, sent: map[string]bool{}}
 	c.evcc.units[sn] = u
-	if c.deps.EVCCStore == nil {
+	if c.store == nil {
 		return u
 	}
-	st, found, err := c.deps.EVCCStore.Load(sn, c.deps.Catalog)
+	st, found, err := c.store.Load(sn, c.deps.Catalog)
 	if err != nil {
-		c.logger.Warn("coordinator.evcc_state_unreadable", slog.String("sn", sn), slog.String("err", err.Error()))
+		kept, asideErr := c.store.SetAside(sn)
+		attrs := []any{slog.String("sn", sn), slog.String("err", err.Error()), slog.String("kept_as", kept)}
+		if asideErr != nil {
+			attrs = append(attrs, slog.String("not_kept", asideErr.Error()))
+		}
+		c.logger.Warn("coordinator.evcc_state_unreadable", attrs...)
 	}
 	if !found {
 		return u
@@ -173,7 +187,7 @@ func (c *Coordinator) evccUnit(sn string) *evccUnit {
 
 // persistEVCC brings u to its file. A failure is logged once and tried again
 // by the fallback loop; the mode goes on without it, and is then undone when
-// the bridge stops ([Coordinator.stopEVCC]).
+// the bridge stops ([Coordinator.stopEVCC]). Callers hold u.mu.
 func (c *Coordinator) persistEVCC(sn string, u *evccUnit) {
 	st := evccstore.State{Wanted: u.wanted, Applied: u.applied}
 	if u.saved != nil {
@@ -196,11 +210,11 @@ func (c *Coordinator) persistEVCC(sn string, u *evccUnit) {
 		u.unsaved = false
 		return
 	}
-	if c.deps.EVCCStore == nil {
+	if c.store == nil {
 		u.unsaved = true // said once at the start
 		return
 	}
-	err := c.deps.EVCCStore.Save(sn, st)
+	err := c.store.Save(sn, st)
 	if err != nil {
 		if !u.unsaved {
 			c.logger.Warn("coordinator.evcc_state_not_saved", slog.String("sn", sn), slog.String("err", err.Error()),
@@ -209,7 +223,25 @@ func (c *Coordinator) persistEVCC(sn string, u *evccUnit) {
 		u.unsaved = true
 		return
 	}
+	if u.unsaved {
+		c.logger.Info("coordinator.evcc_state_saved", slog.String("sn", sn))
+	}
 	u.disk, u.unsaved = st, false
+}
+
+// mayForce reports whether the bridge may write a mode other than normal to u.
+// What it could not save must not leave a file behind that says the unit runs on
+// its own settings: after a crash the next start would take the mode's for them.
+// So that file goes, and if it cannot, the mode is refused.
+func (c *Coordinator) mayForce(sn string, u *evccUnit) error {
+	if c.store == nil || !u.unsaved || len(u.disk.Restore) > 0 {
+		return nil
+	}
+	if err := c.store.Remove(sn); err != nil {
+		return fmt.Errorf("%w: %w", errNotSaved, err)
+	}
+	u.disk = evccstore.State{}
+	return nil
 }
 
 // leftForced reports whether an earlier process may have left the unit in a
@@ -313,11 +345,10 @@ func (c *Coordinator) restored(sn string, u *evccUnit) {
 // the profile values the report yields and the unit's battery mode. With
 // EVCC_ENABLE off it only follows a unit that is still owed its settings.
 func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report *model.Report) {
-	p := c.evcc
-	p.mu.Lock()
 	u := c.evccUnit(dev.SN)
+	u.mu.Lock()
 	if !c.deps.Cfg.EVCCEnable && u.saved == nil {
-		p.mu.Unlock()
+		u.mu.Unlock()
 		return
 	}
 	report = c.inOrder(dev.SN, report)
@@ -340,7 +371,7 @@ func (c *Coordinator) publishEVCC(ctx context.Context, dev source.Device, report
 	c.settle(dev.SN, u, report)
 	values := evcc.Derive(u.props)
 	mode := c.shownMode(u)
-	p.mu.Unlock()
+	u.mu.Unlock()
 	if !c.deps.Cfg.EVCCEnable {
 		return
 	}
@@ -393,6 +424,14 @@ func (c *Coordinator) mirrorEVCC(sn string, values []evcc.Value, mode evcc.Mode)
 	c.deps.State.SetEVCC(sn, entries)
 }
 
+// clearProfile clears the profile's topics of the unit sn, for a bridge whose
+// EVCC_ENABLE was switched off.
+func (c *Coordinator) clearProfile(ctx context.Context, sn string) {
+	for _, i := range evcc.StatusItems() {
+		c.publishState(ctx, c.topics.EVCCStatus(sn, i.Role, i.Key), nil)
+	}
+}
+
 // handleEVCCSet routes one evcc command. Route: `<name>/set/<sn>/evcc/<role>/<key>`,
 // so the wildcards are the serial, the role and the key.
 func (c *Coordinator) handleEVCCSet(ctx context.Context, cmd publisher.Command, v publisher.SetValue) {
@@ -427,7 +466,7 @@ func (c *Coordinator) applyEVCCSet(ctx context.Context, sn, role, key string, v 
 	if err := c.applyBatteryMode(ctx, dev, mode); err != nil {
 		se := &setError{event: "coordinator.write_failed", err: err, attrs: []slog.Attr{slog.String("sn", sn), slog.String("err", err.Error())}}
 		switch {
-		case errors.Is(err, evcc.ErrNotReported), errors.Is(err, errLeftForced), errors.Is(err, errStopping):
+		case errors.Is(err, evcc.ErrNotReported), errors.Is(err, errLeftForced), errors.Is(err, errStopping), errors.Is(err, errNotSaved):
 			se.kind = state.ErrNotReady
 		case errors.Is(err, evcc.ErrNoDischargePower):
 			se.event, se.kind = "coordinator.set_rejected", state.ErrInvalidValue
@@ -444,6 +483,8 @@ var (
 	errLeftForced = errors.New("evcc: the unit already runs on the settings of a battery mode, and the ones before it are not known; set its mode and limits once by hand")
 	// errStopping refuses a mode the bridge would leave behind.
 	errStopping = errors.New("evcc: the bridge is stopping")
+	// errNotSaved refuses a mode a crash would make permanent.
+	errNotSaved = errors.New("evcc: the data directory can neither take the unit's own settings nor give up the old file; free some space or make it writable")
 )
 
 // evccRetry is how long the bridge waits before it repeats an owed `normal`
@@ -466,34 +507,26 @@ const (
 // `normal` writes back the properties the bridge has written, whatever the unit
 // reports ([evccUnit.sent]), and forgets them once that is confirmed.
 func (c *Coordinator) applyBatteryMode(ctx context.Context, dev source.Device, mode evcc.Mode) error {
-	// The write ends when the daemon stops; what it leaves open is on disk or
-	// restored by stopEVCC.
-	wctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if c.runCtx != nil {
-		defer context.AfterFunc(c.runCtx, cancel)() //nolint:contextcheck // cancels the write on shutdown; it derives no context
-	}
 	return c.changeMode(ctx, dev, func(u *evccUnit) (map[string]any, error) {
 		u.lastCmd = c.evcc.now()
 		if mode == evcc.ModeNormal {
-			return c.restoreUnit(wctx, dev, u)
+			return c.restoreUnit(ctx, dev, u)
 		}
-		return c.forceUnit(wctx, dev, u, mode)
+		return c.forceUnit(ctx, dev, u, mode)
 	})
 }
 
-// changeMode runs one change of dev's mode under the plane's lock, and
+// changeMode runs one change of dev's mode under the unit's lock, and
 // publishes the mode it ends in — also after a failed write, which may leave
 // the unit in the new mode.
 func (c *Coordinator) changeMode(ctx context.Context, dev source.Device, change func(*evccUnit) (map[string]any, error)) error {
-	p := c.evcc
-	p.mu.Lock()
 	u := c.evccUnit(dev.SN)
+	u.mu.Lock()
 	from := c.shownMode(u)
 	write, err := change(u)
 	mode, wanted, values := c.shownMode(u), u.wanted, evcc.Derive(u.props)
 	confirmed := err == nil && u.applied == u.wanted
-	p.mu.Unlock()
+	u.mu.Unlock()
 
 	if from != mode || write != nil {
 		c.logger.Info("coordinator.evcc_batterymode",
@@ -509,8 +542,8 @@ func (c *Coordinator) changeMode(ctx context.Context, dev source.Device, change 
 
 // forceUnit moves u to a mode other than normal and returns what it wrote.
 func (c *Coordinator) forceUnit(ctx context.Context, dev source.Device, u *evccUnit, mode evcc.Mode) (map[string]any, error) {
-	if c.runCtx != nil && c.runCtx.Err() != nil {
-		return nil, errStopping // stopEVCC may have been here already
+	if c.evcc.stopping.Load() {
+		return nil, errStopping
 	}
 	if len(u.props) == 0 {
 		return nil, evcc.ErrNotReported
@@ -527,8 +560,21 @@ func (c *Coordinator) forceUnit(ctx context.Context, dev source.Device, u *evccU
 		return nil, err
 	}
 	write := evcc.Diff(target, c.unitHas(u, mode, target))
+	before := u.applied
 	if write != nil || u.wanted != mode {
 		u.applied = ""
+	}
+	if len(write) > 0 {
+		// What a refusal puts back.
+		undo := evccUnit{
+			props: maps.Clone(u.props), wanted: u.wanted, applied: before, saved: u.saved, sent: maps.Clone(u.sent), known: u.known,
+		}
+		u.saved, u.wanted, u.known = saved, mode, true
+		c.announceWrite(dev.SN, u, write)
+		if err := c.mayForce(dev.SN, u); err != nil {
+			u.props, u.wanted, u.applied, u.saved, u.sent, u.known = undo.props, undo.wanted, undo.applied, undo.saved, undo.sent, undo.known
+			return nil, err
+		}
 	}
 	u.saved, u.wanted, u.known = saved, mode, true
 	write, err = c.writeMode(ctx, dev, u, write)
@@ -564,14 +610,10 @@ func (c *Coordinator) restoreUnit(ctx context.Context, dev source.Device, u *evc
 // nil when there is nothing to write. Without a confirmation the unit may have
 // either value, so u.props then has neither.
 func (c *Coordinator) writeMode(ctx context.Context, dev source.Device, u *evccUnit, props map[string]any) (map[string]any, error) {
-	for k := range props {
-		u.sent[k] = true
-		delete(u.props, k)
-	}
 	if len(props) == 0 {
 		return nil, nil
 	}
-	c.persistEVCC(dev.SN, u)
+	c.announceWrite(dev.SN, u, props)
 	wctx, cancel := context.WithTimeout(ctx, setTimeout)
 	defer cancel()
 	if err := c.write(wctx, dev, props); err != nil {
@@ -585,32 +627,63 @@ func (c *Coordinator) writeMode(ctx context.Context, dev source.Device, u *evccU
 	return props, nil
 }
 
+// announceWrite notes that props are about to be written, in u and on disk.
+func (c *Coordinator) announceWrite(sn string, u *evccUnit, props map[string]any) {
+	for k := range props {
+		u.sent[k] = true
+		delete(u.props, k)
+	}
+	c.persistEVCC(sn, u)
+}
+
+// wakeEVCC makes the fallback loop send what is owed at once: the unit, or the
+// cloud's session, is there again, and a session may be short.
+func (c *Coordinator) wakeEVCC() {
+	select {
+	case c.evccWake <- struct{}{}:
+	default: // it is about to
+	}
+}
+
 // evccFallback restores every unit that is due: `normal` was asked for and is
 // not confirmed, or, with a timeout (EVCC_BATTERYMODE_TIMEOUT), evcc has not
 // sent a mode for that long — so an evcc that stopped never leaves a battery
 // locked. It also brings a file up to date that could not be written before.
 func (c *Coordinator) evccFallback(ctx context.Context, timeout time.Duration) {
+	c.restoreDue(ctx, timeout, c.evccRetryAfter)
+}
+
+// restoreDue is [Coordinator.evccFallback] with the wait between two tries.
+func (c *Coordinator) restoreDue(ctx context.Context, timeout time.Duration, wait func(sn string) time.Duration) {
 	p := c.evcc
 	now := p.now()
 	var due []string
 	expired := map[string]bool{}
 	p.mu.Lock()
-	for sn, u := range p.units {
-		if u.unsaved && c.deps.EVCCStore != nil {
+	units := maps.Clone(p.units)
+	p.mu.Unlock()
+	look := func(sn string, u *evccUnit) {
+		if !u.mu.TryLock() {
+			return // a write to it is under way; the next look is soon
+		}
+		defer u.mu.Unlock()
+		if u.unsaved && c.store != nil {
 			c.persistEVCC(sn, u)
 		}
 		if u.saved == nil {
-			continue
+			return
 		}
 		if u.lastCmd.After(now) {
 			u.lastCmd = now // the clock was set back since
 		}
 		expired[sn] = timeout > 0 && u.wanted != evcc.ModeNormal && now.Sub(u.lastCmd) >= timeout
-		if (u.wanted == evcc.ModeNormal || expired[sn]) && now.Sub(u.lastTry).Abs() >= c.evccRetryAfter(sn) {
+		if (u.wanted == evcc.ModeNormal || expired[sn]) && now.Sub(u.lastTry).Abs() >= wait(sn) {
 			due = append(due, sn)
 		}
 	}
-	p.mu.Unlock()
+	for sn, u := range units {
+		look(sn, u)
+	}
 	sort.Strings(due)
 	for _, sn := range due {
 		dev, ok := c.device(sn)
@@ -662,16 +735,20 @@ func (c *Coordinator) stopEVCC(ctx context.Context) {
 	if c.evcc == nil {
 		return
 	}
+	c.evcc.stopping.Store(true)
 	ctx, cancel := context.WithTimeout(ctx, evccStopTimeout)
 	defer cancel()
 	var lost []string
 	c.evcc.mu.Lock()
-	for sn, u := range c.evcc.units {
+	units := maps.Clone(c.evcc.units)
+	c.evcc.mu.Unlock()
+	for sn, u := range units {
+		u.mu.Lock()
 		if u.saved != nil && u.unsaved {
 			lost = append(lost, sn)
 		}
+		u.mu.Unlock()
 	}
-	c.evcc.mu.Unlock()
 	sort.Strings(lost)
 	for _, sn := range lost {
 		if dev, ok := c.device(sn); ok {
@@ -695,6 +772,8 @@ func (c *Coordinator) runEVCCFallback(ctx context.Context, timeout time.Duration
 			return
 		case <-t.C:
 			c.evccFallback(ctx, timeout)
+		case <-c.evccWake:
+			c.restoreDue(ctx, timeout, func(string) time.Duration { return 0 })
 		}
 	}
 }

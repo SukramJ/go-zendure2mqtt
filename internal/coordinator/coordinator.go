@@ -104,6 +104,22 @@ type Coordinator struct {
 	snMu sync.RWMutex // guards bySN (written by onReading, read by handleSet — different goroutines)
 	bySN map[string]source.Device
 
+	// store is Deps.EVCCStore, nil without one.
+	store evccStore
+	// now is the clock.
+	now func() time.Time
+
+	// connects counts the connections to the broker; see linkChanged.
+	connects atomic.Int64
+	// subMu guards commandsUp and birthUp: which of the two subscriptions
+	// stand. From then on the client replays them itself.
+	subMu               sync.Mutex
+	commandsUp, birthUp bool
+	usable              atomic.Bool   // the last UpstreamUsable
+	evccWake            chan struct{} // see runEVCCFallback
+	tidying, retired    atomic.Bool   // see tidy
+	cleared             sync.Map      // topic -> struct{}; cleared on this connection, see publishState
+
 	discMu      sync.Mutex        // guards lastDiscSig
 	lastDiscSig map[string]string // sn -> signature of the last published config-topic set
 	reconciling sync.Map          // sn -> struct{}; in-flight orphan-reconcile gate, one per device
@@ -125,6 +141,7 @@ type Coordinator struct {
 	lastMu sync.Mutex
 	last   map[string]lastReport
 	reach  map[string]bool
+	packs  map[string]map[string]*packState // by unit and pack, see reports.go
 
 	// evcc is the shared evcc profile's battery-mode state, see evcc.go. nil
 	// with EVCC_ENABLE off and no EVCCStore.
@@ -133,10 +150,18 @@ type Coordinator struct {
 	diag diagState
 }
 
-// lastReport is one device's latest report, kept for [Coordinator.PublishOnline].
+// lastReport is what a device has reported so far, see [Coordinator.take].
 type lastReport struct {
 	dev    source.Device
 	report *model.Report
+}
+
+// evccStore is [evccstore.Store] as the coordinator uses it.
+type evccStore interface {
+	Load(sn string, cat *catalog.Catalog) (evccstore.State, bool, error)
+	Save(sn string, st evccstore.State) error
+	Remove(sn string) error
+	SetAside(sn string) (string, error)
 }
 
 // New constructs a Coordinator.
@@ -186,6 +211,14 @@ func New(deps Deps) *Coordinator {
 		bySN:        bySN,
 		switches:    virtual.Switches(deps.Cfg.ChargeActiveW(), deps.Cfg.DischargeActiveW()),
 		lastDiscSig: map[string]string{},
+		now:         time.Now,
+		evccWake:    make(chan struct{}, 1),
+		last:        map[string]lastReport{},
+		reach:       map[string]bool{},
+		packs:       map[string]map[string]*packState{},
+	}
+	if deps.EVCCStore != nil {
+		c.store = deps.EVCCStore
 	}
 	// QoS 1 — the library's default, stated by leaving it unset — and
 	// retained commands dropped, as openccu-loom ADR 0083 asks.
@@ -194,8 +227,8 @@ func New(deps Deps) *Coordinator {
 	c.commands = publisher.NewCommandRouter(tr, publisher.CommandConfig{
 		// Run's shutdown drains the commands already accepted, bounded so a
 		// device that does not answer cannot hold the shutdown. The bound is
-		// the router's own budget, not Stop's context, so it is stated here, as
-		// the library's default (5 s), and Run gives Stop the same.
+		// the router's own budget, not Stop's context, so it is stated here,
+		// and Run gives Stop the same.
 		StopDrain: commandStopDrain,
 		Logger:    logger,
 	})
@@ -373,63 +406,35 @@ func HAStateConfig(name string, logger *slog.Logger) publisher.StateConfig {
 	}
 }
 
-// Run starts the command router and drives the backend until ctx ends.
+// Run drives the backend until ctx ends. The broker may come later: with every
+// connection [Coordinator.PublishOnline] does what it was missing for.
 func (c *Coordinator) Run(ctx context.Context) error {
 	c.runCtx = ctx
 	c.running.Store(true)
-	c.PublishOnline(ctx)
-
-	if err := c.startCommands(ctx); err != nil {
-		// A failed start leaves the router un-started and retriable (the
-		// library rolls its subscriptions back), so without a retry every
-		// `set` would be silently dropped until restart. Retry in the
-		// background until it lands or the daemon stops.
-		c.logger.Warn("coordinator.subscribe_failed", slog.String("filter", c.topics.CommandFilter()), slog.String("err", err.Error()))
-		go c.retrySubscribe(ctx, "coordinator.subscribe", c.topics.CommandFilter(), c.startCommands)
+	if !c.brokerAway() {
+		c.PublishOnline(ctx)
 	}
-	defer func() {
-		// Drain a write still in flight rather than abandoning it; bounded,
-		// because a device that does not answer must not hold the shutdown.
-		// The drain's bound is the router's StopDrain (commandStopDrain);
-		// this context bounds the unsubscribes.
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopDrain)
-		defer cancel()
-		_ = c.commands.Stop(stopCtx)
-	}()
-
-	// Home Assistant's own birth message. Discovery configs are retained, so an
-	// HA restart is survived without this — but when a broker's retained store
-	// is cleared, Home Assistant would have no entities after its next restart
-	// until this daemon is restarted, and nothing in the logs would say so.
-	//
-	// WatchBirth replays the configs this runtime declared on the rising edge
-	// of that message, off the read loop, which one blocking publish per config
-	// must not hold up. Only with discovery enabled: there is nothing to replay
-	// otherwise.
-	if c.deps.HASS != nil {
-		if err := c.watchBirth(ctx); err != nil {
-			c.logger.Warn("coordinator.birth_subscribe_failed", slog.String("err", err.Error()))
-			go c.retrySubscribe(ctx, "coordinator.birth_subscribe", c.deps.HARuntime.BirthTopic(), c.watchBirth)
-		}
-	}
-
-	// The old layout's retained topics (ADR 0083, "The retained sweep"):
-	// the bridge's own status topic now, every known device's tree now, and
-	// a device first learned from a cloud report when it reports.
-	go c.migrateBridge(ctx)
+	go c.keepSubscribed(ctx)
 	if c.evcc != nil {
 		go c.runEVCCFallback(ctx, c.deps.Cfg.EVCCBatteryModeTimeoutDuration())
 	}
-	for _, dev := range c.deps.Backend.Devices() {
-		c.migrateDevice(ctx, dev.SN)
-	}
 
-	// The backend outlives ctx by what stopEVCC needs: the cloud backend writes
-	// through the session it closes when it stops.
+	// The backend outlives ctx by what the stop still writes: first the
+	// commands already accepted, then what stopEVCC restores. The cloud backend
+	// writes through the session it closes when it stops.
 	bctx, stopBackend := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopBackend()
+	stopCommands := sync.OnceFunc(func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopDrain)
+		defer cancel()
+		if err := c.commands.Stop(stopCtx); errors.Is(err, publisher.ErrHandlerRunning) {
+			c.logger.Warn("coordinator.command_abandoned", slog.String("err", err.Error()))
+		}
+	})
+	defer stopCommands()
 	defer context.AfterFunc(ctx, func() {
 		defer stopBackend()
+		stopCommands()
 		c.stopEVCC(bctx)
 	})()
 	return c.deps.Backend.Run(bctx, func(r source.Reading) {
@@ -439,46 +444,94 @@ func (c *Coordinator) Run(ctx context.Context) error {
 
 // commandStopDrain bounds how long the shutdown keeps running the commands
 // the router accepted before it discards the rest
-// ([publisher.CommandConfig.StopDrain]).
-const commandStopDrain = publisher.DefaultCommandStopDrain
+// ([publisher.CommandConfig.StopDrain]). With [evccStopTimeout] and what the
+// daemon does after Run it stays below the 10 s Docker gives a container; in
+// cloud mode the end of the session can add 3 s, and the Last Will then says
+// what the daemon no longer can.
+const commandStopDrain = 3 * time.Second
 
-// setSubscribeMaxBackoff caps the /set re-subscribe retry interval.
+// setSubscribeMaxBackoff caps the re-subscribe retry interval.
 const setSubscribeMaxBackoff = 30 * time.Second
 
-// retrySubscribe re-issues one subscription with capped backoff until it
-// succeeds or ctx is cancelled. Once registered, go-mqtt replays it across
-// all later reconnects.
-//
-// It takes the subscribe call rather than the filter because both of this
-// daemon's subscriptions need it for the same reason and both go through the
-// library: a failed initial subscribe is not replayed on a later reconnect,
-// so without a retry the command plane would be silently dead — and the
-// birth resync silently absent — until a restart.
-func (c *Coordinator) retrySubscribe(ctx context.Context, event, filter string, subscribe func(context.Context) error) {
-	backoff := time.Second
-	for {
+// keepSubscribed subscribes again while a subscription does not stand with the
+// connection up, as with a broker whose rules refuse it. go-mqtt replays only a
+// subscription that stood once.
+func (c *Coordinator) keepSubscribed(ctx context.Context) {
+	for backoff := time.Second; ; backoff = min(backoff*2, setSubscribeMaxBackoff) {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(backoff):
 		}
-		if err := subscribe(ctx); err == nil {
-			c.logger.Info(event+"_recovered", slog.String("filter", filter))
+		if c.brokerAway() {
+			backoff = time.Second // the connection subscribes
+			continue
+		}
+		if c.subscribe(ctx) {
 			return
 		}
-		backoff = min(backoff*2, setSubscribeMaxBackoff)
 	}
 }
 
-// startCommands starts the command router: the `set` route and whatever the
-// composition root registered beside it (the maintenance topics).
-func (c *Coordinator) startCommands(ctx context.Context) error {
-	return c.commands.Start(ctx)
+// subscribe makes the subscriptions that do not stand yet, and reports whether
+// all of them do: the command router, with the `set` routes and the
+// maintenance topics the composition root registered beside them, and with
+// discovery enabled Home Assistant's birth message.
+//
+// Discovery configs are retained, so an HA restart is survived without the
+// birth message — but when a broker's retained store is cleared, Home Assistant
+// would have no entities after its next restart until this daemon is restarted,
+// and nothing in the logs would say so. WatchBirth replays the configs this
+// runtime declared on the rising edge of that message.
+func (c *Coordinator) subscribe(ctx context.Context) bool {
+	c.subMu.Lock()
+	defer c.subMu.Unlock()
+	if !c.commandsUp {
+		c.commandsUp = c.subscribed(ctx, c.topics.CommandFilter(), c.commands.Start(ctx))
+	}
+	if !c.birthUp {
+		c.birthUp = c.deps.HASS == nil || c.subscribed(ctx, c.deps.HARuntime.BirthTopic(), c.watchBirth(ctx))
+	}
+	return c.commandsUp && c.birthUp
+}
+
+// subscribed logs a subscription that failed.
+func (c *Coordinator) subscribed(ctx context.Context, filter string, err error) bool {
+	if err == nil {
+		return true
+	}
+	if ctx.Err() == nil {
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.subscribe_failed", slog.String("filter", filter), slog.String("err", err.Error()),
+			slog.String("hint", "the bridge tries again; if it goes on, look at the broker's access rules"))
+	}
+	return false
 }
 
 // watchBirth registers the Home Assistant birth subscription.
 func (c *Coordinator) watchBirth(ctx context.Context) error {
 	return c.deps.HARuntime.WatchBirth(ctx)
+}
+
+// brokerAway reports that there is no connection to the broker.
+func (c *Coordinator) brokerAway() bool {
+	return c.deps.MQTTConnected != nil && !c.deps.MQTTConnected()
+}
+
+// publishLevel is the level a refused publish is logged at. While the broker
+// is away every one is refused; the connection's own log says so, and a
+// reconnect sends them all.
+func (c *Coordinator) publishLevel() slog.Level {
+	if c.brokerAway() {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
+}
+
+// linkChanged returns a func that reports whether the connection to the broker
+// was lost since: what a subscription has collected is then not complete.
+func (c *Coordinator) linkChanged() func() bool {
+	n := c.connects.Load()
+	return func() bool { return c.connects.Load() != n || c.brokerAway() }
 }
 
 // PublishOnline (re)announces the instance on a broker (re)connect. Wired to
@@ -517,15 +570,29 @@ func (c *Coordinator) PublishOnline(ctx context.Context) {
 	// Claimed, which are statements about the process rather than about a
 	// connection.
 	c.deps.HARuntime.Reset()
+	c.connects.Add(1)
+	c.cleared.Clear()
 
 	if err := c.deps.HARuntime.AnnounceOnline(ctx); err != nil {
-		c.logger.Warn("coordinator.online_failed", slog.String("err", err.Error()))
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.online_failed", slog.String("err", err.Error()))
 	}
 	c.republishDiscovery(ctx)
 	c.publishReachability(ctx)
 	if _, err := c.deps.StatePlane.Republish(ctx); err != nil {
-		c.logger.Warn("coordinator.republish_failed", slog.String("err", err.Error()))
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.republish_failed", slog.String("err", err.Error()))
 	}
+	if !c.running.Load() {
+		return // Run does the rest
+	}
+	c.subscribe(ctx)
+	// The old layout's retained topics (ADR 0083, "The retained sweep"): the
+	// bridge's own status topic and every known device's tree; a device first
+	// learned from the cloud follows when it is.
+	c.migrateBridge()
+	for _, sn := range c.units() {
+		c.migrateDevice(c.runCtx, sn) //nolint:contextcheck // outlives this connect, bounded by the daemon's lifetime
+	}
+	c.tidy()
 }
 
 // republishDiscovery writes every known device's documents again on a broker
@@ -607,6 +674,9 @@ const upstreamTimeout = 5 * time.Second
 // the backend reaches what it bridges and 1 while it does not. The runtime
 // publishes only a change, so a backend may report every poll.
 func (c *Coordinator) UpstreamUsable(usable bool) {
+	if was := c.usable.Swap(usable); usable && !was {
+		c.wakeEVCC()
+	}
 	if c.deps.State != nil {
 		c.deps.State.SetUpstream(usable)
 	}
@@ -617,20 +687,30 @@ func (c *Coordinator) UpstreamUsable(usable bool) {
 	ctx, cancel := c.callbackContext()
 	defer cancel()
 	if _, err := c.deps.HARuntime.SetConnected(ctx, level); err != nil {
-		c.logger.Warn("coordinator.connected_failed", slog.Int("level", level), slog.String("err", err.Error()))
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.connected_failed", slog.Int("level", level), slog.String("err", err.Error()))
+	}
+	if usable {
+		c.tidy()
 	}
 }
 
 // DeviceReachable implements [source.Observer]: the unit's
 // `<name>/status/<sn>/online` item, a boolean status object deduplicated on
-// its value like every other.
+// its value like every other. It is also how the coordinator learns a unit the
+// cloud lists: that unit takes commands, and a battery mode held over the
+// restart is followed, before it reports for the first time.
 func (c *Coordinator) DeviceReachable(dev source.Device, reachable bool) {
-	c.lastMu.Lock()
-	if c.reach == nil {
-		c.reach = map[string]bool{}
+	c.learn(dev)
+	if c.evcc != nil {
+		c.evccUnit(dev.SN)
 	}
+	c.lastMu.Lock()
+	was := c.reach[dev.SN]
 	c.reach[dev.SN] = reachable
 	c.lastMu.Unlock()
+	if reachable && !was {
+		c.wakeEVCC()
+	}
 	if c.deps.State != nil {
 		c.deps.State.SetOnline(dev.SN, reachable)
 	}
@@ -651,13 +731,16 @@ func (c *Coordinator) callbackContext() (context.Context, context.CancelFunc) {
 
 // onReading resolves a report and publishes every point (plus discovery).
 func (c *Coordinator) onReading(ctx context.Context, r source.Reading) {
-	c.snMu.Lock()
-	if _, ok := c.bySN[r.Device.SN]; !ok {
-		c.bySN[r.Device.SN] = r.Device // learn devices discovered at runtime (cloud)
-	}
-	c.snMu.Unlock()
+	c.learn(r.Device)
 	c.migrateDevice(ctx, r.Device.SN)
 	c.publish(ctx, r.Device, r.Report)
+}
+
+// learn takes dev up, or what the cloud says anew about it.
+func (c *Coordinator) learn(dev source.Device) {
+	c.snMu.Lock()
+	defer c.snMu.Unlock()
+	c.bySN[dev.SN] = dev
 }
 
 // publish resolves a report (catalogued points + virtual switches) and emits
@@ -673,23 +756,26 @@ func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *mo
 			slog.String("sn", dev.SN), slog.String("what", e.What), slog.Int("limit", e.Limit),
 			slog.String("hint", "the unit reports more than the bridge publishes; the rest is left out until the next restart"))
 	}
-	resolved := process.Resolve(report, c.deps.Catalog)
-	points := slices.Concat(resolved, c.switchPoints(report))
+	if len(report.Properties) == 0 && len(report.PackData) == 0 {
+		return // it says nothing about the unit
+	}
+	whole, gone, ok := c.take(dev, report)
+	if !ok {
+		return
+	}
+	for _, topic := range gone {
+		c.publishState(ctx, topic, nil)
+	}
+	resolved := process.Resolve(whole, c.deps.Catalog)
+	points := slices.Concat(resolved, c.switchPoints(whole))
+	c.notePackTopics(dev.SN, resolved)
 
 	if c.deps.State != nil {
-		c.deps.State.Update(dev, report, points, c.deps.Cfg.Language)
+		c.deps.State.Update(dev, whole, points, c.deps.Cfg.Language)
 	}
-	// The last report of every unit: the birth replay's input, and the
-	// device profile's and a command report's readback.
-	c.lastMu.Lock()
-	if c.last == nil {
-		c.last = map[string]lastReport{}
-	}
-	c.last[dev.SN] = lastReport{dev: dev, report: report}
-	c.lastMu.Unlock()
 	c.diag.notify(dev.SN, resolved)
 	if c.deps.HASS != nil {
-		published := c.deps.HASS.Publish(ctx, dev, report, points)
+		published := c.deps.HASS.Publish(ctx, dev, whole, points)
 		// Clear any of our own retained discovery configs for this device
 		// that we no longer publish, so they do not linger as unavailable
 		// ghost entities in Home Assistant. Two kinds qualify since the
@@ -703,6 +789,9 @@ func (c *Coordinator) publish(ctx context.Context, dev source.Device, report *mo
 	for _, p := range points {
 		if p.Unmapped {
 			c.warnUnmapped(dev.SN, p)
+		}
+		if p.Value == nil && c.isSwitch(p) {
+			continue // not reported yet; the broker keeps what it has
 		}
 		if c.publishState(ctx, c.topics.StateTopic(dev.SN, p), p.Value) {
 			written++
@@ -736,11 +825,17 @@ func (c *Coordinator) warnUnmapped(sn string, p process.Point) {
 		c.unmappedSeen = map[string]struct{}{}
 	}
 	_, seen := c.unmappedSeen[key]
-	if !seen && len(c.unmappedSeen) < maxUnmappedWarnings {
+	n := len(c.unmappedSeen)
+	if !seen && n <= maxUnmappedWarnings {
 		c.unmappedSeen[key] = struct{}{}
 	}
 	c.unmappedMu.Unlock()
-	if seen {
+	switch {
+	case seen || n > maxUnmappedWarnings:
+		return
+	case n == maxUnmappedWarnings:
+		c.logger.Warn("coordinator.unmapped_values", slog.Int("limit", n),
+			slog.String("hint", "further values the catalog has no entry for are not named any more until the next start"))
 		return
 	}
 	c.logger.Warn("coordinator.unmapped_value",
@@ -760,19 +855,25 @@ func (c *Coordinator) warnUnmapped(sn string, p process.Point) {
 // No value — nil, or the empty string a device can report — is routed to
 // Evict, the empty retained payload that clears the item, which is what this
 // bridge has always done with an empty value. Evict also drops the topic from
-// the dedup index so the next real value starts a new `lc`.
+// the dedup index so the next real value starts a new `lc`. It is done once
+// per connection, until there is a value again.
 func (c *Coordinator) publishState(ctx context.Context, topic string, value any) bool {
 	if value == nil || value == "" {
+		if _, done := c.cleared.Load(topic); done {
+			return false
+		}
 		if err := c.deps.StatePlane.Evict(ctx, topic); err != nil {
-			c.logger.Warn("coordinator.state_evict_failed",
+			c.logger.Log(ctx, c.publishLevel(), "coordinator.state_evict_failed",
 				slog.String("topic", topic), slog.String("err", err.Error()))
 			return false
 		}
+		c.cleared.Store(topic, struct{}{})
 		return true
 	}
+	c.cleared.Delete(topic)
 	written, err := c.deps.StatePlane.PublishStatus(ctx, topic, publisher.Observation{Value: value})
 	if err != nil {
-		c.logger.Warn("coordinator.publish_failed",
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.publish_failed",
 			slog.String("topic", topic), slog.String("err", err.Error()))
 		return false
 	}
@@ -808,8 +909,15 @@ func (c *Coordinator) reconcileOrphans(ctx context.Context, sn string, published
 	if !changed {
 		return
 	}
+	// A search that did not see everything is made again with the next report.
+	again := func() {
+		c.discMu.Lock()
+		delete(c.lastDiscSig, sn)
+		c.discMu.Unlock()
+	}
 	if _, busy := c.reconciling.LoadOrStore(sn, struct{}{}); busy {
-		return // a reconcile for this device is already in flight
+		again() // one for this device is in flight, for an earlier set
+		return
 	}
 
 	// The reconcile outlives this publish call (it collects for a few seconds),
@@ -828,7 +936,10 @@ func (c *Coordinator) reconcileOrphans(ctx context.Context, sn string, published
 		if runCtx.Err() != nil {
 			return
 		}
-		c.sweepOrphans(bgCtx, sn, published)
+		changed := c.linkChanged()
+		if !c.sweepOrphans(bgCtx, sn, published) || changed() {
+			again()
+		}
 	}()
 }
 
@@ -855,13 +966,15 @@ func (c *Coordinator) reconcileOrphans(ctx context.Context, sn string, published
 // swept entity — a transiently shrunken report — is published again on the
 // next report rather than staying deleted for the process lifetime. The
 // matching half of internal/hass's own sent-set is still cleared by hand.
-func (c *Coordinator) sweepOrphans(ctx context.Context, sn string, published map[string]bool) {
+//
+// It reports whether the search and what followed from it succeeded.
+func (c *Coordinator) sweepOrphans(ctx context.Context, sn string, published map[string]bool) bool {
 	prefix := c.deps.HARuntime.Prefix()
 	var (
 		mu    sync.Mutex
 		owned []string
 	)
-	_, err := c.deps.HARuntime.Sweep(ctx, publisher.SweepRequest{
+	res, err := c.deps.HARuntime.Sweep(ctx, publisher.SweepRequest{
 		ReportOnly: true,
 		Window:     reconcileCollectWindow,
 		Owns: func(t publisher.ConfigTopic) bool {
@@ -872,6 +985,9 @@ func (c *Coordinator) sweepOrphans(ctx context.Context, sn string, published map
 			// nothing. The retraction happens after Sweep returns.
 			if !c.deps.HASS.IsOwnConfig(body) {
 				return // another writer's config in the same namespace
+			}
+			if t.Bundle && t.NodeID != c.identity+"_"+sn {
+				return // a battery pack that is not reported, perhaps only for now; the user deletes its device
 			}
 			// Rendered back exactly as it was read, by the library
 			// (ConfigTopic.Topic, go-hamqtt v0.42.0) rather than rebuilt
@@ -890,39 +1006,31 @@ func (c *Coordinator) sweepOrphans(ctx context.Context, sn string, published map
 		},
 	})
 	if err != nil {
-		c.logger.Warn("coordinator.reconcile_sweep_failed",
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.reconcile_sweep_failed",
 			slog.String("sn", sn), slog.String("err", err.Error()))
-		return
+		return false
 	}
 
-	// Two claim sets, and both are needed. published is what this device's
-	// current report minted, which is the question an orphan actually
-	// answers. declared is what the runtime has written for the whole
-	// process — a second device's configs, and this device's own while a
-	// report is transiently shrunken — and subtracting it is the safety net
-	// the library's own retracting pass applies and a report-only pass does
-	// not: Owned lists every topic the window judged, claimed or not.
-	claimed := make(map[string]bool, len(published))
-	for topic := range published {
-		claimed[topic] = true
-	}
-	for _, topic := range c.deps.HARuntime.Declared() {
-		claimed[topic] = true
-	}
+	// Two judgements, and both are needed. published is what this device's
+	// current report minted, which is the question an orphan actually answers.
+	// Unclaimed is the library's: neither written by this process, for another
+	// device or an earlier report, nor replaced by a document that did not get
+	// through.
 	mu.Lock()
 	orphans := make([]string, 0, len(owned))
 	for _, topic := range owned {
-		if !claimed[topic] {
+		if !published[topic] && slices.Contains(res.Unclaimed, topic) {
 			orphans = append(orphans, topic)
 		}
 	}
 	mu.Unlock()
 	if len(orphans) == 0 {
-		return
+		return true
 	}
 
-	if err := c.deps.HARuntime.Retract(ctx, orphans...); err != nil {
-		c.logger.Warn("coordinator.reconcile_clear_failed",
+	err = c.deps.HARuntime.Retract(ctx, orphans...)
+	if err != nil {
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.reconcile_clear_failed",
 			slog.String("sn", sn), slog.String("err", err.Error()))
 	}
 	// Invalidate the cleared configs in discovery so a still-live entity
@@ -932,8 +1040,12 @@ func (c *Coordinator) sweepOrphans(ctx context.Context, sn string, published map
 	// still holds costs one deduped write, while leaving it forgotten by
 	// neither side costs the entity.
 	c.deps.HASS.Forget(orphans)
+	if err != nil {
+		return false
+	}
 	c.logger.Info("coordinator.discovery_orphans_cleared",
 		slog.String("sn", sn), slog.Int("count", len(orphans)))
+	return true
 }
 
 // discoverySignature is a stable fingerprint of a device's published config
@@ -1024,11 +1136,9 @@ func (c *Coordinator) applySet(ctx context.Context, sn, leaf string, v publisher
 		return &setError{event: "coordinator.set_rejected", kind: state.ErrInvalidValue, attrs: []slog.Attr{slog.String("switch", leaf)}}
 	}
 
-	// Bounded, and cut short when the daemon stops: the router's handler
-	// context outlives Run.
+	// A stop lets it finish, for as long as the router's drain lasts.
 	wctx, cancel := context.WithTimeout(ctx, setTimeout)
 	defer cancel()
-	defer context.AfterFunc(c.runCtx, cancel)() //nolint:contextcheck // cancels the write on shutdown; it derives no context
 	if err := c.write(wctx, dev, props); err != nil {
 		return &setError{event: "coordinator.write_failed", err: err, attrs: []slog.Attr{slog.String("sn", sn), slog.String("err", err.Error())}}
 	}
@@ -1110,11 +1220,18 @@ func (c *Coordinator) switchPoints(report *model.Report) []process.Point {
 			Property: sw.Topic, Topic: sw.Topic, Group: "config",
 			Platform: "switch", Writable: true, Name: sw.Name, NameDE: sw.NameDE,
 		}
-		pts = append(pts, process.Point{
-			Group: "config", Topic: sw.Topic, Value: sw.State(report), Entry: &entry,
-		})
+		pt := process.Point{Group: "config", Topic: sw.Topic, Entry: &entry}
+		if report != nil && report.Properties["acMode"] != nil {
+			pt.Value = sw.State(report)
+		}
+		pts = append(pts, pt)
 	}
 	return pts
+}
+
+// isSwitch reports whether p is a virtual switch.
+func (c *Coordinator) isSwitch(p process.Point) bool {
+	return slices.ContainsFunc(c.switches, func(sw virtual.Switch) bool { return p.Entry != nil && p.Entry.Property == sw.Topic })
 }
 
 // switchProps resolves a virtual switch's `set`: ok reports whether leaf names

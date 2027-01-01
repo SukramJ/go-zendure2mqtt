@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,12 +49,27 @@ type Backend struct {
 	devices   []source.Device
 	byID      map[string]source.Device // deviceId → device (topic routing)
 	creds     MQTTCredentials
-	client    *mqtt.TCPClient
+	client    session
 	onReading source.Handler
 	msgID     atomic.Int64
 	observer  source.Observer
 	diag      source.Diagnostics
 	onSecret  func(values ...string)
+	// lastLogin belongs to Run's goroutine.
+	lastLogin time.Time
+
+	// open makes the session of a login; tests replace it, and the timings.
+	open    func(MQTTCredentials) session
+	timings timings
+}
+
+// session is one connection to the cloud's broker, a [mqtt.TCPClient].
+type session interface {
+	Connect(ctx context.Context) error
+	Disconnect(ctx context.Context) error
+	ConnectionLost() <-chan struct{}
+	Publish(ctx context.Context, topic string, payload []byte, qos mqtt.QoS, retain bool, opts ...mqtt.PublishOption) error
+	Subscribe(ctx context.Context, filter string, qos mqtt.QoS, h mqtt.MessageHandler, opts ...mqtt.SubscribeOption) (mqtt.SubscribeResult, error)
 }
 
 // OnSecret sets who receives the login of the cloud's broker when the cloud
@@ -104,15 +120,18 @@ func New(token string, tlsVerify bool, logger *slog.Logger) *Backend {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Backend{
+	b := &Backend{
 		token:     token,
 		tlsVerify: tlsVerify,
 		http:      &http.Client{Timeout: 20 * time.Second},
 		// Every record of the cloud session names it, so the diagnostic
 		// reports find the session's log, the MQTT client's included.
-		logger: logger.With(slog.String("subject", Subject)),
-		byID:   map[string]source.Device{},
+		logger:  logger.With(slog.String("subject", Subject)),
+		byID:    map[string]source.Device{},
+		timings: defaultTimings,
 	}
+	b.open = b.openTCP
+	return b
 }
 
 // Observe implements [source.Observable].
@@ -127,17 +146,19 @@ func (b *Backend) Observe(o source.Observer) { b.observer = o }
 // this backend could read, so every device the login listed is reachable
 // while the session is up. A drop therefore changes only the upstream level
 // and leaves every device's `online` as it is, and a restored session
-// re-reports every device at once rather than waiting for its next report.
+// re-reports every device at once rather than waiting for its next report. Two
+// devices are not reachable: one a later login no longer lists, and one the
+// broker refused both subscriptions of (refused, by serial).
 // 0.10.0 latched every device offline on a drop until that device happened
 // to report again, which under `availability_mode: all` left a quiet device
 // unavailable long after the session was back.
-func (b *Backend) sessionUp(up bool) {
+func (b *Backend) sessionUp(up bool, refused map[string]bool) {
 	if b.observer == nil {
 		return
 	}
 	if up {
 		for _, dev := range b.Devices() {
-			b.observer.DeviceReachable(dev, true)
+			b.observer.DeviceReachable(dev, !refused[dev.SN])
 		}
 	}
 	b.observer.UpstreamUsable(up)
@@ -177,30 +198,95 @@ func (b *Backend) loginWithRetry(ctx context.Context) error {
 	}
 }
 
-// login decodes the token and fetches the device list + broker credentials.
+// login decodes the token, fetches the device list and the broker's
+// credentials, and takes them over.
 func (b *Backend) login(ctx context.Context) error {
-	apiURL, appKey, err := DecodeToken(b.token)
+	res, err := b.fetch(ctx)
 	if err != nil {
 		return err
 	}
+	b.take(res)
+	return nil
+}
+
+// fetch makes the login request.
+func (b *Backend) fetch(ctx context.Context) (*LoginResult, error) {
+	apiURL, appKey, err := DecodeToken(b.token)
+	if err != nil {
+		return nil, err
+	}
 	res, err := Login(ctx, b.http, apiURL, appKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if b.onSecret != nil {
 		b.onSecret(res.MQTT.Password, res.MQTT.Username)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.creds = res.MQTT
-	b.devices = b.devices[:0]
-	b.byID = make(map[string]source.Device, len(res.DeviceList))
+	return res, nil
+}
+
+// take makes res what the backend works with. It returns the devices that are
+// no longer listed, and whether the session has to be opened anew.
+func (b *Backend) take(res *LoginResult) (gone []source.Device, changed bool) {
+	devices := make([]source.Device, 0, len(res.DeviceList))
+	byID := make(map[string]source.Device, len(res.DeviceList))
 	for _, d := range res.DeviceList {
 		dev := source.Device{SN: d.SnNumber, DeviceID: d.DeviceKey, ProductKey: d.ProductKey, Model: d.ProductModel, Address: d.IP}
-		b.devices = append(b.devices, dev)
-		b.byID[d.DeviceKey] = dev
+		devices = append(devices, dev)
+		byID[d.DeviceKey] = dev
 	}
-	return nil
+	// What a session depends on, whatever order the cloud lists it in.
+	topics := func(devs []source.Device) []string {
+		out := make([]string, len(devs))
+		for i, d := range devs {
+			out[i] = d.ProductKey + "/" + d.DeviceID + "/" + d.SN
+		}
+		slices.Sort(out)
+		return out
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, old := range b.devices {
+		if !slices.ContainsFunc(devices, func(d source.Device) bool { return d.SN == old.SN }) {
+			gone = append(gone, old)
+		}
+	}
+	changed = b.creds != res.MQTT || !slices.Equal(topics(b.devices), topics(devices))
+	b.creds, b.devices, b.byID = res.MQTT, devices, byID
+	return gone, changed
+}
+
+// errEmptyLogin is a login answer that names no broker or none of the devices
+// there were. The bridge goes on with what it has.
+var errEmptyLogin = errors.New("cloud: the login answer names no broker or no device")
+
+// relogin logs in again and takes over what has changed: the cloud may hand out
+// other credentials, and the account may have got or lost a device. A login that
+// fails changes nothing. It reports whether the session has to be opened anew.
+func (b *Backend) relogin(ctx context.Context, reason string) bool {
+	b.lastLogin = time.Now()
+	done := b.attempt("login")
+	res, err := b.fetch(ctx)
+	if err == nil && (res.MQTT.URL == "" || (len(res.DeviceList) == 0 && len(b.Devices()) > 0)) {
+		err = errEmptyLogin
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	done(err)
+	if err != nil {
+		b.logger.Warn("cloud.relogin_failed", slog.String("reason", reason), slog.String("err", err.Error()))
+		return false
+	}
+	gone, changed := b.take(res)
+	b.logger.Info("cloud.relogin", slog.String("reason", reason), slog.Bool("changed", changed), slog.Int("devices", len(res.DeviceList)))
+	for _, dev := range gone {
+		b.logger.Warn("cloud.device_gone", slog.String("sn", dev.SN), slog.String("hint", "the account no longer lists this device"))
+		if b.observer != nil {
+			b.observer.DeviceReachable(dev, false)
+		}
+	}
+	return changed
 }
 
 // Devices implements [source.Source]. Populated by the login in Run.
@@ -232,19 +318,24 @@ func (b *Backend) Run(ctx context.Context, onReading source.Handler) error {
 		// SIGTERM exit non-zero.
 		return nil //nolint:nilerr // ctx cancellation is a clean shutdown, not a failure; see above
 	}
+	b.mu.Lock()
 	b.onReading = onReading
-
-	b.mu.RLock()
-	creds := b.creds
-	b.mu.RUnlock()
-	host, port := creds.HostPort()
-
-	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !b.tlsVerify} //nolint:gosec // the broker's certificate cannot be verified; said below and in the README
+	b.mu.Unlock()
 	if !b.tlsVerify {
 		b.logger.Warn("cloud.tls_insecure",
 			slog.String("hint", tlsUnverifiedHint))
 	}
-	client := mqtt.NewTCPClient(mqtt.TCPConfig{
+	b.connectLoop(ctx)
+	return nil
+}
+
+// openTCP is the session of creds.
+func (b *Backend) openTCP(creds MQTTCredentials) session {
+	host, port := creds.HostPort()
+	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !b.tlsVerify} //nolint:gosec // the broker's certificate cannot be verified; said in the log and in the README
+	b.logger.Info("cloud.connecting",
+		slog.String("broker", host), slog.Int("port", port), slog.Int("devices", len(b.Devices())))
+	return mqtt.NewTCPClient(mqtt.TCPConfig{
 		BrokerURL: fmt.Sprintf("tls://%s:%d", host, port),
 		ClientID:  creds.ClientID,
 		Username:  creds.Username,
@@ -257,14 +348,6 @@ func (b *Backend) Run(ctx context.Context, onReading source.Handler) error {
 		CleanStart:      true,
 		Logger:          b.logger,
 	})
-	b.mu.Lock()
-	b.client = client
-	b.mu.Unlock()
-
-	b.logger.Info("cloud.connecting",
-		slog.String("broker", host), slog.Int("port", port), slog.Int("devices", len(b.Devices())))
-	b.connectLoop(ctx, client)
-	return nil
 }
 
 // tlsUnverifiedHint is the warning of a session without certificate
@@ -278,47 +361,85 @@ const (
 	sessionStableAt = 60 * time.Second
 )
 
+// reloginAfter is how many connects in a row may fail before the bridge logs in
+// again.
+const reloginAfter = 5
+
+// timings are the waits around a login while the bridge runs.
+type timings struct {
+	// connect is the first wait between two connects.
+	connect time.Duration
+	// pause is the shortest time between two logins, daily the longest.
+	pause, daily time.Duration
+	// refused is when a subscription the broker refused is tried again.
+	refused time.Duration
+}
+
+var defaultTimings = timings{connect: minReconnect, pause: maxLoginBackoff, daily: 24 * time.Hour, refused: time.Minute}
+
 // connectLoop keeps the cloud MQTT session alive with a stability-aware,
 // event-driven backoff: connect → subscribe → block on the connection-lost
 // signal. On a drop it reconnects after a backoff that grows on rapid,
 // repeated drops (a broker that keeps closing us) and resets to the minimum
 // once a session stays up long enough to count as stable — so an occasional
 // drop recovers within ~1 s while a flapping broker is throttled to ~30 s.
-func (b *Backend) connectLoop(ctx context.Context, client *mqtt.TCPClient) {
-	backoff := minReconnect
+//
+// It logs in again once a day, when the broker refuses the connect, and after
+// [reloginAfter] connects in a row that failed: credentials and the list of
+// devices are the cloud's and may change.
+func (b *Backend) connectLoop(ctx context.Context) {
+	backoff := b.timings.connect
+	b.lastLogin = time.Now()
+	failed := 0
+	client := b.start()
+	defer func() { disconnect(ctx, client) }()
 	for {
+		done := b.attempt("connect")
+		refused, err := b.connect(ctx, client)
 		if ctx.Err() != nil {
 			return
 		}
-		done := b.attempt("connect")
-		if err := client.Connect(ctx); err != nil {
+		relogin := ""
+		if err != nil {
+			b.logger.Warn("cloud.connect_failed", slog.String("err", err.Error()))
+			done(err)
+			b.sessionUp(false, nil)
+			failed++
+			switch re, no := errors.AsType[*mqtt.ReasonError](err); {
+			case no && re.Packet == "CONNECT":
+				relogin = "the broker refused the connection"
+			case failed >= reloginAfter:
+				relogin = "the connection failed several times in a row"
+			}
+		} else {
+			failed = 0
+			connectedAt := time.Now()
+			b.sessionUp(true, refused)
+			done(nil)
+			if b.hold(ctx, client, refused) {
+				disconnect(ctx, client)
+				client = b.start()
+				continue
+			}
 			if ctx.Err() != nil {
 				return
 			}
-			b.logger.Warn("cloud.connect_failed", slog.String("err", err.Error()))
-			done(err)
-		} else {
-			connectedAt := time.Now()
-			b.subscribeAll(ctx)
-			b.sessionUp(true)
-			done(nil)
-			select {
-			case <-ctx.Done():
-				// ctx is already cancelled here; detach from its cancellation
-				// (keeping its values) so the graceful disconnect still gets
-				// its own 3 s budget.
-				stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-				_ = client.Disconnect(stopCtx)
-				cancel()
-				return
-			case <-client.ConnectionLost():
-				b.dropped()
-				b.sessionUp(false)
-				up := time.Since(connectedAt)
-				b.logger.Warn("cloud.connection_lost", slog.Duration("up", up))
-				if up >= sessionStableAt {
-					backoff = minReconnect // stable session → reconnect promptly
-				}
+			b.dropped()
+			b.sessionUp(false, nil)
+			up := time.Since(connectedAt)
+			b.logger.Warn("cloud.connection_lost", slog.Duration("up", up))
+			if up >= sessionStableAt {
+				backoff = b.timings.connect // stable session → reconnect promptly
+			}
+			if time.Since(b.lastLogin) >= b.loginEvery() {
+				relogin = "daily"
+			}
+		}
+		if relogin != "" && time.Since(b.lastLogin) >= b.timings.pause {
+			failed = 0
+			if b.relogin(ctx, relogin) {
+				disconnect(ctx, client)
+				client = b.start()
 			}
 		}
 		select {
@@ -330,26 +451,113 @@ func (b *Backend) connectLoop(ctx context.Context, client *mqtt.TCPClient) {
 	}
 }
 
-// subscribeAll (re)subscribes to every device's topic tree, in both forms
-// [Backend.handleMessage] reads: with the `iot/` prefix and without.
-func (b *Backend) subscribeAll(ctx context.Context) {
+// start opens the session of the login in use, not yet connected.
+func (b *Backend) start() session {
 	b.mu.RLock()
-	client := b.client
+	creds := b.creds
 	b.mu.RUnlock()
-	if client == nil {
-		return
+	client := b.open(creds)
+	b.mu.Lock()
+	b.client = client
+	b.mu.Unlock()
+	return client
+}
+
+// disconnect ends client, also when ctx has ended.
+func disconnect(ctx context.Context, client session) {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_ = client.Disconnect(stopCtx)
+}
+
+// loginEvery is the longest time between two logins: shorter while the account
+// has no device the bridge could show.
+func (b *Backend) loginEvery() time.Duration {
+	if len(b.Devices()) == 0 {
+		return b.timings.pause
 	}
+	return b.timings.daily
+}
+
+// hold waits for the end of the session. It reports whether it is to be opened
+// anew because a login in the meantime brought other data.
+func (b *Backend) hold(ctx context.Context, client session, refused map[string]bool) bool {
+	login := time.NewTimer(b.loginEvery() - time.Since(b.lastLogin))
+	defer login.Stop()
+	again := time.NewTicker(b.timings.refused)
+	defer again.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-client.ConnectionLost():
+			return false
+		case <-login.C:
+			if b.relogin(ctx, "daily") {
+				return true
+			}
+			login.Reset(b.loginEvery())
+		case <-again.C:
+			if len(refused) == 0 {
+				continue
+			}
+			still, _ := b.subscribe(ctx, client, refused)
+			if ctx.Err() == nil && len(still) < len(refused) {
+				b.sessionUp(true, still)
+			}
+			refused = still
+		}
+	}
+}
+
+// connect opens the session and subscribes every device. Without a subscription
+// for any of them it is of no use, and fails.
+func (b *Backend) connect(ctx context.Context, client session) (refused map[string]bool, err error) {
+	if err := client.Connect(ctx); err != nil {
+		return nil, err
+	}
+	refused, err = b.subscribe(ctx, client, nil)
+	if err != nil {
+		disconnect(ctx, client)
+		return nil, err
+	}
+	b.logger.Info("cloud.subscribed", slog.Int("devices", len(b.Devices())-len(refused)))
+	return refused, nil
+}
+
+// subscribe subscribes every device's topic tree, or that of the devices in
+// only, in both forms [Backend.handleMessage] reads: with the `iot/` prefix and
+// without. It returns the serials the broker accepted neither of, and an error
+// when that is every one.
+func (b *Backend) subscribe(ctx context.Context, client session, only map[string]bool) (map[string]bool, error) {
+	refused := map[string]bool{}
+	var errs []error
+	tried := 0
 	for _, dev := range b.Devices() {
+		if only != nil && !only[dev.SN] {
+			continue
+		}
+		tried++
+		accepted := false
 		for _, filter := range []string{
 			fmt.Sprintf("iot/%s/%s/#", dev.ProductKey, dev.DeviceID),
 			fmt.Sprintf("/%s/%s/#", dev.ProductKey, dev.DeviceID),
 		} {
 			if _, err := client.Subscribe(ctx, filter, mqtt.QoS0, b.handleMessage); err != nil {
 				b.logger.Warn("cloud.subscribe_failed", slog.String("filter", filter), slog.String("err", err.Error()))
+				errs = append(errs, err)
+				continue
 			}
+			accepted = true
+		}
+		if !accepted {
+			refused[dev.SN] = true
 		}
 	}
-	b.logger.Info("cloud.subscribed", slog.Int("devices", len(b.Devices())))
+	if tried > 0 && len(refused) == tried {
+		return refused, fmt.Errorf("cloud: no device could be subscribed: %w", errors.Join(errs...))
+	}
+	return refused, nil
 }
 
 // handleMessage routes an inbound cloud message: only telemetry reports are

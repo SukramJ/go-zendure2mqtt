@@ -248,6 +248,24 @@ func TestAttemptsReportRules(t *testing.T) {
 	}
 }
 
+// A session that ends all the time makes one report an hour.
+func TestDropsAreReportedOnceAnHour(t *testing.T) {
+	now := time.Now()
+	a := &Attempts{FailAfter: 1, Now: func() time.Time { return now }}
+	reports, silent := 0, 0
+	for range 3 * 3600 {
+		a.Dropped("cloud")
+		if _, n, ok := a.settle("cloud", now, nil); ok {
+			reports++
+			silent = n
+		}
+		now = now.Add(time.Second)
+	}
+	if reports != 3 || silent != 3599 {
+		t.Errorf("%d reports, the last after %d silent drops", reports, silent)
+	}
+}
+
 // The issue text of a report holds no name of the installation, also where
 // no pattern finds it: a host or a login in the middle of a sentence. Names
 // every installation has stay readable.

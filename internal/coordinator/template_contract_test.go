@@ -116,7 +116,13 @@ func TestTemplatesAcceptWhatThePublishPathWrites(t *testing.T) {
 		})
 		for _, c := range identityCases() {
 			t.Run(lang+"/"+c.name, func(t *testing.T) {
-				runContract(t, lang, c.dev, []contractStep{{name: "fixture", report: func() *model.Report { return c.report }}})
+				runContract(t, lang, c.dev, []contractStep{
+					{name: "fixture", report: func() *model.Report { return c.report }},
+					// The virtual switches have a state once the unit has reported its mode.
+					{name: "mode", report: func() *model.Report {
+						return &model.Report{SN: c.dev.SN, Properties: map[string]any{"acMode": float64(1)}}
+					}},
+				})
 			})
 		}
 	}

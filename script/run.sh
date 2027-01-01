@@ -121,24 +121,40 @@ fi
 # Write a generated config file holding just the device list; the scalar
 # ZENDURE_* env vars above are merged on top by the loader.
 CONFIG="/data/config.yaml"
+devices="LOCAL_DEVICES: []"
 if bashio::config.has_value 'local_devices' && [ -n "$(bashio::config 'local_devices|keys')" ]; then
-  echo "LOCAL_DEVICES:" > "${CONFIG}"
+  devices="LOCAL_DEVICES:"
   for i in $(bashio::config 'local_devices|keys'); do
     sn="$(bashio::config "local_devices[${i}].sn")"
     host="$(bashio::config "local_devices[${i}].host")"
     device_name="$(bashio::config "local_devices[${i}].device_name")"
     model="$(bashio::config "local_devices[${i}].model")"
-    echo "  - SN: \"${sn}\"" >> "${CONFIG}"
-    echo "    HOST: \"${host}\"" >> "${CONFIG}"
+    devices="${devices}
+  - SN: \"${sn}\"
+    HOST: \"${host}\""
     if [ -n "${device_name}" ] && [ "${device_name}" != "null" ]; then
-      echo "    DEVICE_NAME: \"${device_name}\"" >> "${CONFIG}"
+      devices="${devices}
+    DEVICE_NAME: \"${device_name}\""
     fi
     if [ -n "${model}" ] && [ "${model}" != "null" ]; then
-      echo "    MODEL: \"${model}\"" >> "${CONFIG}"
+      devices="${devices}
+    MODEL: \"${model}\""
     fi
   done
-else
-  echo "LOCAL_DEVICES: []" > "${CONFIG}"
+fi
+# Written only when it changes, and beside the old one: on a full disk the
+# add-on goes on with the list it has.
+if [ "$(cat "${CONFIG}" 2>/dev/null)" != "${devices}" ]; then
+  if printf '%s\n' "${devices}" > "${CONFIG}.new" && mv "${CONFIG}.new" "${CONFIG}"; then
+    :
+  else
+    rm -f "${CONFIG}.new"
+    bashio::log.error "The device list cannot be written to /data; is the disk full?"
+    if [ ! -f "${CONFIG}" ]; then
+      exit 1
+    fi
+    bashio::log.error "Starting with the device list of the last start."
+  fi
 fi
 
 bashio::log.info "Configuration prepared; connection=${ZENDURE_CONNECTION}, MQTT ${ZENDURE_MQTT_SERVER}:${ZENDURE_MQTT_PORT} (tls=${ZENDURE_MQTT_TLS})."

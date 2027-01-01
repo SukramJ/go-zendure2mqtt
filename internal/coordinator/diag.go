@@ -31,7 +31,8 @@ const commandHistory = 30 * time.Second
 // reports and the learn recordings' watchers.
 type diagState struct {
 	mu sync.Mutex
-	// commandOpen holds the serials with an open command report; a
+	// commandOpen holds the serials with an open command report, "" for
+	// every one the bridge does not know; a
 	// refusal in the meantime reaches that report through its log.
 	commandOpen map[string]bool
 	// watchers receive a unit's resolved points for learn recordings.
@@ -68,23 +69,28 @@ func (c *Coordinator) identify(rec *diagreport.Recorder, dev source.Device) {
 
 // reportCommand records a refused or failed `set`: the request, the
 // typed cause, the property as the unit reports it a moment later and the
-// log in between. One report per unit at a time.
+// log in between. One report per unit at a time, and one for all the serials
+// the bridge does not know: anyone who may publish can name as many as they like.
 func (c *Coordinator) reportCommand(sn, topic, payload, event string, err error) {
 	if c.deps.Reports == nil || err == nil {
 		return
 	}
+	dev, known := c.device(sn)
+	open := sn
+	if !known {
+		open = ""
+	}
 	c.diag.mu.Lock()
-	if c.diag.commandOpen[sn] {
+	if c.diag.commandOpen[open] {
 		c.diag.mu.Unlock()
 		return
 	}
 	if c.diag.commandOpen == nil {
 		c.diag.commandOpen = map[string]bool{}
 	}
-	c.diag.commandOpen[sn] = true
+	c.diag.commandOpen[open] = true
 	c.diag.mu.Unlock()
 
-	dev, known := c.device(sn)
 	rec := c.deps.Reports.Begin(diagreport.KindCommand, diagreport.Begin{
 		Subject: sn, Model: dev.Model, Trigger: "set", History: commandHistory, KeepLog: true,
 	})
@@ -105,7 +111,7 @@ func (c *Coordinator) reportCommand(sn, topic, payload, event string, err error)
 		}
 		rec.Finish(err)
 		c.diag.mu.Lock()
-		delete(c.diag.commandOpen, sn)
+		delete(c.diag.commandOpen, open)
 		c.diag.mu.Unlock()
 	}()
 }

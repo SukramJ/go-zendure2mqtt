@@ -19,6 +19,9 @@ For a standard Home Assistant install with the Mosquitto broker:
    dashboard: health, live values, battery packs, the evcc profile and the
    unit's writable settings.
 
+Switch on **Watchdog** on the add-on's page, so that Home Assistant starts the
+add-on again after a crash.
+
 ## Options reference
 
 | Option | Type | Default | Description |

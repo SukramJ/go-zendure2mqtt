@@ -83,7 +83,7 @@ func TestMigrationSweepClearsOnlyThisInstancesOldTopics(t *testing.T) {
 
 	sweep := func() {
 		var wg sync.WaitGroup
-		wg.Go(func() { rig.coord.migrateBridge(t.Context()) })
+		wg.Go(func() { _ = rig.coord.sweepBridge(t.Context()) })
 		wg.Go(func() {
 			if err := rig.coord.sweepDevice(t.Context(), sn); err != nil {
 				t.Errorf("sweepDevice: %v", err)

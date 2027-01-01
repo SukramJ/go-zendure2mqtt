@@ -37,7 +37,8 @@ RUN go build -trimpath \
         -X github.com/SukramJ/go-zendure2mqtt/internal/version.Version=${VERSION} \
         -X github.com/SukramJ/go-zendure2mqtt/internal/version.Commit=${COMMIT} \
         -X github.com/SukramJ/go-zendure2mqtt/internal/version.BuildDate=${BUILD_DATE}" \
-      -o /out/zendure2mqtt-util ./cmd/zendure2mqtt-util
+      -o /out/zendure2mqtt-util ./cmd/zendure2mqtt-util && \
+    mkdir /out/data
 
 # ---------- Stage 2: runtime ----------
 FROM gcr.io/distroless/static-debian12:nonroot
@@ -53,8 +54,13 @@ COPY --from=builder /src/licenses /app/licenses
 # /config is the canonical mount point for the operator's config.yaml.
 # XDG_CONFIG_HOME steers config.Locate at the mount: with `docker run -v
 # ./my-config:/config:ro` it reads my-config/zendure2mqtt/config.yaml.
-VOLUME ["/config"]
-ENV XDG_CONFIG_HOME=/config
+# /data is what the daemon writes: the evcc battery mode and the diagnostic
+# reports. It belongs to the user the daemon runs as, and a new named volume
+# takes that over.
+COPY --from=builder --chown=nonroot:nonroot /out/data /data
+VOLUME ["/config", "/data"]
+ENV XDG_CONFIG_HOME=/config \
+    ZENDURE_DATA_DIR=/data
 
 # Diagnostic web UI. When enabled set WEB_BIND to
 # 0.0.0.0:8080 (the 127.0.0.1 default is unreachable from outside the

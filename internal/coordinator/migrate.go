@@ -4,12 +4,14 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"sukramj.dev/go-hamqtt/topic"
@@ -75,11 +77,29 @@ func oldLayoutTopic(root, sn, t string) bool {
 // `<name>/connected`.
 func oldBridgeStatus(root string) string { return root + "/bridge/status" }
 
-// migrateBridge clears the old `<old>/bridge/status`.
-func (c *Coordinator) migrateBridge(ctx context.Context) {
+// bridgeKey is the instance's own entry in Coordinator.migrated; no serial has
+// a slash.
+const bridgeKey = "/"
+
+// migrateBridge clears the old `<old>/bridge/status`, once per process. One
+// that failed is forgotten, so the next connection tries again.
+func (c *Coordinator) migrateBridge() {
+	if _, done := c.migrated.LoadOrStore(bridgeKey, struct{}{}); done {
+		return
+	}
+	go func() {
+		if c.sweepBridge(c.runCtx) != nil {
+			c.migrated.Delete(bridgeKey)
+		}
+	}()
+}
+
+// sweepBridge is one pass of [Coordinator.migrateBridge].
+func (c *Coordinator) sweepBridge(ctx context.Context) error {
 	exact := oldBridgeStatus(c.identity)
 	n, err := c.sweepRetained(ctx, exact, func(t string) bool { return t == exact })
-	c.logMigration(exact, n, err)
+	c.logMigration(ctx, exact, n, err)
+	return err
 }
 
 // migrateDevice sweeps the old layout of one device, once per process. A
@@ -103,16 +123,16 @@ func (c *Coordinator) sweepDevice(ctx context.Context, sn string) error {
 	root := c.identity
 	filter := root + "/" + sn + "/#"
 	n, err := c.sweepRetained(ctx, filter, func(t string) bool { return oldLayoutTopic(root, sn, t) })
-	c.logMigration(filter, n, err)
+	c.logMigration(ctx, filter, n, err)
 	return err
 }
 
-func (c *Coordinator) logMigration(filter string, cleared int, err error) {
+func (c *Coordinator) logMigration(ctx context.Context, filter string, cleared int, err error) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		// Shutting down inside the window; the next start sweeps again.
 	case err != nil:
-		c.logger.Warn("coordinator.migration_sweep_failed",
+		c.logger.Log(ctx, c.publishLevel(), "coordinator.migration_sweep_failed",
 			slog.String("filter", filter), slog.String("err", err.Error()))
 	case cleared > 0:
 		c.logger.Info("coordinator.migration_sweep",
@@ -120,32 +140,57 @@ func (c *Coordinator) logMigration(filter string, cleared int, err error) {
 	}
 }
 
-// sweepRetained subscribes filter for [migrateWindow] (a test may shorten
-// it), collects the retained
-// topics owned accepts, unsubscribes, and clears each with an empty retained
-// payload. It returns how many it cleared.
+// errLinkChanged says that the connection was lost while the retained messages
+// were collected, so some may be missing.
+var errLinkChanged = errors.New("coordinator: the connection to the broker was lost meanwhile")
+
+// sweepRetained clears the retained topics under filter that owned accepts,
+// each with an empty retained payload. It returns how many it cleared.
 func (c *Coordinator) sweepRetained(ctx context.Context, filter string, owned func(string) bool) (int, error) {
+	found, err := c.collectRetained(ctx, filter)
+	if err != nil {
+		return 0, err
+	}
+	cleared := 0
+	for _, t := range slices.Sorted(maps.Keys(found)) {
+		if !owned(t) {
+			continue
+		}
+		if err := c.tr.Publish(ctx, t, nil, 0, true); err != nil {
+			return cleared, err
+		}
+		cleared++
+	}
+	return cleared, nil
+}
+
+// maxCollected bounds what one collection keeps: the retained tree is the
+// broker's.
+const maxCollected = 1 << 16
+
+// collectRetained subscribes filter for [migrateWindow] (a test may shorten
+// it) and returns the retained messages by topic.
+func (c *Coordinator) collectRetained(ctx context.Context, filter string) (map[string][]byte, error) {
 	var (
 		mu     sync.Mutex
-		found  []string
-		seen   = map[string]bool{}
-		closed atomic.Bool
+		found  = map[string][]byte{}
+		closed bool
 	)
 	collect := func(t string, payload []byte, retained bool) {
 		// Called on the transport's read loop: cheap, and it publishes
 		// nothing. An empty payload is a topic already cleared.
-		if closed.Load() || !retained || len(payload) == 0 || !owned(t) {
+		if !retained || len(payload) == 0 {
 			return
 		}
 		mu.Lock()
-		if !seen[t] {
-			seen[t] = true
-			found = append(found, t)
+		defer mu.Unlock()
+		if !closed && len(found) < maxCollected {
+			found[t] = bytes.Clone(payload)
 		}
-		mu.Unlock()
 	}
+	changed := c.linkChanged()
 	if err := c.tr.Subscribe(ctx, filter, 0, collect); err != nil {
-		return 0, err
+		return nil, err
 	}
 	window := c.migrateWindow
 	if window <= 0 {
@@ -157,29 +202,23 @@ func (c *Coordinator) sweepRetained(ctx context.Context, filter string, owned fu
 	case <-ctx.Done():
 		timer.Stop()
 	}
-	closed.Store(true)
+	mu.Lock()
+	closed = true
+	mu.Unlock()
 
 	// Its own context: the caller's may be cancelled, which is exactly when
 	// leaving a wildcard subscription installed would do the most harm.
 	teardown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	if err := c.tr.Unsubscribe(teardown, filter); err != nil {
-		c.logger.Warn("coordinator.migration_unsubscribe_failed",
+		c.logger.Log(teardown, c.publishLevel(), "coordinator.migration_unsubscribe_failed",
 			slog.String("filter", filter), slog.String("err", err.Error()))
 	}
 	cancel()
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
-
-	mu.Lock()
-	targets := append([]string(nil), found...)
-	mu.Unlock()
-	cleared := 0
-	for _, t := range targets {
-		if err := c.tr.Publish(ctx, t, nil, 0, true); err != nil {
-			return cleared, err
-		}
-		cleared++
+	if changed() {
+		return nil, errLinkChanged
 	}
-	return cleared, nil
+	return found, nil
 }

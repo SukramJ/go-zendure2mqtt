@@ -5,8 +5,11 @@ package local
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +38,7 @@ type Backend struct {
 	reachMu   sync.Mutex
 	reachable map[string]bool // sn -> reported reachable (debounced, see observe)
 	failures  map[string]int  // sn -> consecutive failed polls
+	trouble   map[string]*trouble
 
 	diagMu sync.RWMutex
 	diag   source.Diagnostics
@@ -79,6 +83,7 @@ func New(cfgs []DeviceConfig, interval time.Duration, logger *slog.Logger) *Back
 		bySN:      make(map[string]source.Device, len(cfgs)),
 		reachable: make(map[string]bool, len(cfgs)),
 		failures:  make(map[string]int, len(cfgs)),
+		trouble:   make(map[string]*trouble, len(cfgs)),
 	}
 	for _, c := range cfgs {
 		dev := source.Device{SN: c.SN, DeviceID: c.SN, DeviceName: c.DeviceName, Model: c.Model, Address: c.Host}
@@ -169,18 +174,14 @@ func (b *Backend) pollOnce(ctx context.Context, dev source.Device, onReading sou
 		Subject: dev.SN, Model: dev.Model, Step: "poll",
 		Identifiers: []string{dev.SN, dev.DeviceName, dev.Address},
 	})
-	report, err := FetchReport(ctx, b.http, dev.Address)
+	report, err := b.Read(ctx, dev)
 	if err != nil {
 		if ctx.Err() != nil {
 			return // shutting down; not a statement about the device
 		}
-		b.logger.Warn("local.poll_failed", slog.String("sn", dev.SN), slog.String("err", err.Error()))
 		b.observe(dev, false)
 		done(err)
 		return
-	}
-	if report.SN == "" {
-		report.SN = dev.SN
 	}
 	b.observe(dev, true)
 	done(nil)
@@ -191,19 +192,95 @@ func (b *Backend) pollOnce(ctx context.Context, dev source.Device, onReading sou
 // device's own answer, HTTP status 200.
 func (b *Backend) WritesConfirmed() bool { return true }
 
-// Write implements [source.Controller].
+// Write implements [source.Controller]. Nothing is written to an address that
+// last answered as another device.
 func (b *Backend) Write(ctx context.Context, dev source.Device, props map[string]any) error {
+	b.reachMu.Lock()
+	var wrong *WrongDeviceError
+	if t := b.trouble[dev.SN]; t != nil {
+		wrong = t.wrong
+	}
+	b.reachMu.Unlock()
+	if wrong != nil {
+		return wrong
+	}
 	return WriteProperties(ctx, b.http, dev.Address, dev.SN, props)
 }
 
-// Read implements [source.Source]: a one-shot HTTP fetch for write feedback.
+// WrongDeviceError is an answer of another device than the one configured for
+// the address: its values belong to none of the bridge's topics.
+type WrongDeviceError struct{ Address, Want, Got string }
+
+func (e *WrongDeviceError) Error() string {
+	return fmt.Sprintf("local: the device at %s says its serial number is %q, LOCAL_DEVICES has %q there; correct SN or HOST", e.Address, e.Got, e.Want)
+}
+
+// Unwrap classes it as [ErrBadResponse].
+func (e *WrongDeviceError) Unwrap() error { return ErrBadResponse }
+
+// ErrNoValues is an answer without a single property.
+var ErrNoValues = fmt.Errorf("%w: no properties", ErrBadResponse)
+
+// Read implements [source.Source]: one HTTP fetch, for a poll and as write
+// feedback.
 func (b *Backend) Read(ctx context.Context, dev source.Device) (*model.Report, error) {
 	report, err := FetchReport(ctx, b.http, dev.Address)
+	switch {
+	case err != nil:
+	case report.SN != "" && !strings.EqualFold(strings.TrimSpace(report.SN), strings.TrimSpace(dev.SN)):
+		err = &WrongDeviceError{Address: dev.Address, Want: dev.SN, Got: report.SN}
+	case len(report.Properties) == 0:
+		err = ErrNoValues
+	default:
+		report.SN = dev.SN
+	}
+	if ctx.Err() == nil {
+		b.note(ctx, dev, err)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if report.SN == "" {
-		report.SN = dev.SN
-	}
 	return report, nil
+}
+
+// trouble is what is known of a device whose reads fail.
+type trouble struct {
+	failed int // in a row
+	logged time.Time
+	wrong  *WrongDeviceError
+}
+
+// repeatLog is how often a failure that goes on is logged.
+const repeatLog = time.Hour
+
+// note keeps the outcome of a read and logs it when it changes, and once an
+// hour while it goes on.
+func (b *Backend) note(ctx context.Context, dev source.Device, err error) {
+	b.reachMu.Lock()
+	defer b.reachMu.Unlock()
+	t := b.trouble[dev.SN]
+	if err == nil {
+		if t != nil {
+			b.logger.Info("local.poll_recovered", slog.String("sn", dev.SN), slog.Int("failed", t.failed))
+			delete(b.trouble, dev.SN)
+		}
+		return
+	}
+	if t == nil {
+		t = &trouble{}
+		b.trouble[dev.SN] = t
+	}
+	t.failed++
+	wrong, _ := errors.AsType[*WrongDeviceError](err)
+	changed := (wrong == nil) != (t.wrong == nil) || (wrong != nil && *wrong != *t.wrong)
+	t.wrong = wrong
+	if !changed && !t.logged.IsZero() && time.Since(t.logged) < repeatLog {
+		return
+	}
+	t.logged = time.Now()
+	level, event := slog.LevelWarn, "local.poll_failed"
+	if wrong != nil {
+		level, event = slog.LevelError, "local.wrong_device"
+	}
+	b.logger.Log(ctx, level, event, slog.String("sn", dev.SN), slog.String("err", err.Error()), slog.Int("failed", t.failed))
 }
