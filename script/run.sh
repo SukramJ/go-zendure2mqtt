@@ -13,10 +13,14 @@ set -e
 bashio::log.info "Starting go-zendure2mqtt add-on..."
 
 # --- Transport ---
-export ZENDURE_CONNECTION="$(bashio::config 'connection')"
-export ZENDURE_REFRESH="$(bashio::config 'refresh')"
-export ZENDURE_CLOUD_APP_TOKEN="$(bashio::config 'cloud_app_token')"
-export ZENDURE_CLOUD_TLS_VERIFY="$(bashio::config 'cloud_tls_verify')"
+ZENDURE_CONNECTION="$(bashio::config 'connection')"
+export ZENDURE_CONNECTION
+ZENDURE_REFRESH="$(bashio::config 'refresh')"
+export ZENDURE_REFRESH
+ZENDURE_CLOUD_APP_TOKEN="$(bashio::config 'cloud_app_token')"
+export ZENDURE_CLOUD_APP_TOKEN
+ZENDURE_CLOUD_TLS_VERIFY="$(bashio::config 'cloud_tls_verify')"
+export ZENDURE_CLOUD_TLS_VERIFY
 
 # --- MQTT ---
 # Zero-config: when mqtt_server is left empty, borrow the broker the Supervisor
@@ -24,11 +28,16 @@ export ZENDURE_CLOUD_TLS_VERIFY="$(bashio::config 'cloud_tls_verify')"
 # explicit mqtt_server always wins.
 # Until the service is offered the add-on waits.
 if bashio::config.has_value 'mqtt_server'; then
-  export ZENDURE_MQTT_SERVER="$(bashio::config 'mqtt_server')"
-  export ZENDURE_MQTT_PORT="$(bashio::config 'mqtt_port')"
-  export ZENDURE_MQTT_LOGIN="$(bashio::config 'mqtt_login')"
-  export ZENDURE_MQTT_PASSWORD="$(bashio::config 'mqtt_password')"
-  export ZENDURE_MQTT_TLS="$(bashio::config 'mqtt_tls')"
+  ZENDURE_MQTT_SERVER="$(bashio::config 'mqtt_server')"
+  export ZENDURE_MQTT_SERVER
+  ZENDURE_MQTT_PORT="$(bashio::config 'mqtt_port')"
+  export ZENDURE_MQTT_PORT
+  ZENDURE_MQTT_LOGIN="$(bashio::config 'mqtt_login')"
+  export ZENDURE_MQTT_LOGIN
+  ZENDURE_MQTT_PASSWORD="$(bashio::config 'mqtt_password')"
+  export ZENDURE_MQTT_PASSWORD
+  ZENDURE_MQTT_TLS="$(bashio::config 'mqtt_tls')"
+  export ZENDURE_MQTT_TLS
   if bashio::config.true 'mqtt_tls' && [ "${ZENDURE_MQTT_PORT}" = "1883" ]; then
     bashio::log.warning "mqtt_tls is on but mqtt_port is 1883, the plaintext MQTT port; TLS brokers usually listen on 8883."
   fi
@@ -43,10 +52,14 @@ else
     sleep 5
   done
   bashio::log.info "mqtt_server empty; using the Home Assistant MQTT service."
-  export ZENDURE_MQTT_SERVER="$(bashio::services 'mqtt' 'host')"
-  export ZENDURE_MQTT_PORT="$(bashio::services 'mqtt' 'port')"
-  export ZENDURE_MQTT_LOGIN="$(bashio::services 'mqtt' 'username')"
-  export ZENDURE_MQTT_PASSWORD="$(bashio::services 'mqtt' 'password')"
+  ZENDURE_MQTT_SERVER="$(bashio::services 'mqtt' 'host')"
+  export ZENDURE_MQTT_SERVER
+  ZENDURE_MQTT_PORT="$(bashio::services 'mqtt' 'port')"
+  export ZENDURE_MQTT_PORT
+  ZENDURE_MQTT_LOGIN="$(bashio::services 'mqtt' 'username')"
+  export ZENDURE_MQTT_LOGIN
+  ZENDURE_MQTT_PASSWORD="$(bashio::services 'mqtt' 'password')"
+  export ZENDURE_MQTT_PASSWORD
   # The service states whether its port speaks TLS; follow it, so the port
   # it hands over is never dialed with the wrong protocol.
   if [ "$(bashio::services 'mqtt' 'ssl')" = "true" ]; then
@@ -59,18 +72,23 @@ fi
 # above. The daemon refuses the two together, warns when either is set while
 # TLS is off, and stops when the CA file cannot be used.
 if bashio::config.has_value 'mqtt_tls_ca'; then
-  export ZENDURE_MQTT_TLS_CA="$(bashio::config 'mqtt_tls_ca')"
+  ZENDURE_MQTT_TLS_CA="$(bashio::config 'mqtt_tls_ca')"
+  export ZENDURE_MQTT_TLS_CA
 fi
-export ZENDURE_MQTT_TLS_INSECURE="$(bashio::config 'mqtt_tls_insecure')"
+ZENDURE_MQTT_TLS_INSECURE="$(bashio::config 'mqtt_tls_insecure')"
+export ZENDURE_MQTT_TLS_INSECURE
 # An empty mqtt_topic leaves MQTT_TOPIC unset: the daemon then publishes under
 # its default name (zendure) and keeps the Home Assistant identities on the
 # pre-0.10.0 root (zendure2mqtt). A stored value — every install before 0.10.0
 # had zendure2mqtt saved — is passed through verbatim.
 if bashio::config.has_value 'mqtt_topic'; then
-  export ZENDURE_MQTT_TOPIC="$(bashio::config 'mqtt_topic')"
+  ZENDURE_MQTT_TOPIC="$(bashio::config 'mqtt_topic')"
+  export ZENDURE_MQTT_TOPIC
 fi
-export ZENDURE_MQTT_MAINTENANCE="$(bashio::config 'mqtt_maintenance')"
-export ZENDURE_MQTT_STATS_INTERVAL="$(bashio::config 'mqtt_stats_interval')"
+ZENDURE_MQTT_MAINTENANCE="$(bashio::config 'mqtt_maintenance')"
+export ZENDURE_MQTT_MAINTENANCE
+ZENDURE_MQTT_STATS_INTERVAL="$(bashio::config 'mqtt_stats_interval')"
+export ZENDURE_MQTT_STATS_INTERVAL
 # The Supervisor does not restart an add-on that exits cleanly, so the
 # maintenance restart would be a stop. /.dockerenv would otherwise make the
 # daemon believe it is supervised; restart the add-on from Home Assistant.
@@ -81,38 +99,49 @@ export ZENDURE_SUPERVISED=0
 export ZENDURE_DATA_DIR=/data
 
 # --- Home Assistant discovery ---
-export ZENDURE_HASS_ENABLE="$(bashio::config 'hass_enable')"
+ZENDURE_HASS_ENABLE="$(bashio::config 'hass_enable')"
+export ZENDURE_HASS_ENABLE
 if bashio::config.has_value 'hass_birth_topic'; then
-  export ZENDURE_HASS_BIRTH_TOPIC="$(bashio::config 'hass_birth_topic')"
+  ZENDURE_HASS_BIRTH_TOPIC="$(bashio::config 'hass_birth_topic')"
+  export ZENDURE_HASS_BIRTH_TOPIC
 fi
 
 # --- Virtual charge/discharge switches ---
-export ZENDURE_CHARGE_ACTIVE_VALUE="$(bashio::config 'charge_active_value')"
-export ZENDURE_DISCHARGE_ACTIVE_VALUE="$(bashio::config 'discharge_active_value')"
+ZENDURE_CHARGE_ACTIVE_VALUE="$(bashio::config 'charge_active_value')"
+export ZENDURE_CHARGE_ACTIVE_VALUE
+ZENDURE_DISCHARGE_ACTIVE_VALUE="$(bashio::config 'discharge_active_value')"
+export ZENDURE_DISCHARGE_ACTIVE_VALUE
 
 # --- evcc (docs/evcc.md) ---
-export ZENDURE_EVCC_ENABLE="$(bashio::config 'evcc_enable')"
-export ZENDURE_EVCC_BATTERYMODE_TIMEOUT="$(bashio::config 'evcc_batterymode_timeout')"
+ZENDURE_EVCC_ENABLE="$(bashio::config 'evcc_enable')"
+export ZENDURE_EVCC_ENABLE
+ZENDURE_EVCC_BATTERYMODE_TIMEOUT="$(bashio::config 'evcc_batterymode_timeout')"
+export ZENDURE_EVCC_BATTERYMODE_TIMEOUT
 
 # --- Misc ---
-export ZENDURE_LANGUAGE="$(bashio::config 'language')"
-export ZENDURE_DEBUG="$(bashio::config 'debug')"
+ZENDURE_LANGUAGE="$(bashio::config 'language')"
+export ZENDURE_LANGUAGE
+ZENDURE_DEBUG="$(bashio::config 'debug')"
+export ZENDURE_DEBUG
 
 # --- Diagnostic web UI / Ingress ---
 # Bind to all interfaces on 8080 so the Supervisor's Ingress proxy can reach
 # the UI (the daemon's 127.0.0.1 default is unreachable from the proxy).
-export ZENDURE_WEB_ENABLE="$(bashio::config 'web_enable')"
+ZENDURE_WEB_ENABLE="$(bashio::config 'web_enable')"
+export ZENDURE_WEB_ENABLE
 export ZENDURE_WEB_BIND="0.0.0.0:8080"
 # Ingress connects from the Supervisor's address and passes on the name Home
 # Assistant is opened by, so the page answers any name from there.
 export ZENDURE_WEB_TRUSTED_PROXIES="172.30.32.2/32"
 if bashio::config.has_value 'web_user'; then
-  export ZENDURE_WEB_USER="$(bashio::config 'web_user')"
+  ZENDURE_WEB_USER="$(bashio::config 'web_user')"
+  export ZENDURE_WEB_USER
 fi
 # Without a password the page serves Ingress only, also when a host port is
 # mapped. The daemon refuses a user without a password and the reverse.
 if bashio::config.has_value 'web_password'; then
-  export ZENDURE_WEB_PASSWORD="$(bashio::config 'web_password')"
+  ZENDURE_WEB_PASSWORD="$(bashio::config 'web_password')"
+  export ZENDURE_WEB_PASSWORD
 else
   export ZENDURE_WEB_ALLOWED_PEERS="172.30.32.2/32"
 fi
